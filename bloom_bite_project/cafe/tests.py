@@ -993,3 +993,216 @@ class Phase6MenuManagementTests(TestCase):
         resp = self.public_client.get(reverse("cafe:menu"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "window.BB_DEMO_MODE = false;")
+
+
+from cafe.models import Notification
+
+
+class Phase7CartOrderPaymentTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.admin_user = User.objects.create_user(
+            username="ordadmin@bloomandbitecafe.in",
+            email="ordadmin@bloomandbitecafe.in",
+            password="AdminStrongPassword123!",
+            is_staff=True,
+        )
+        Admin.objects.create(
+            user=self.admin_user,
+            employee_code="EMP-ORD",
+            role_title="Order Manager",
+            is_active=True,
+        )
+        self.user_a = User.objects.create_user(
+            username="ord_a@example.com",
+            email="ord_a@example.com",
+            password="StrongPassword123!",
+            is_staff=False,
+        )
+        self.cust_a = Customer.objects.create(
+            user=self.user_a,
+            customer_code="CUST-OA",
+            full_name="Customer A",
+            phone_no="9876543210",
+        )
+        self.user_b = User.objects.create_user(
+            username="ord_b@example.com",
+            email="ord_b@example.com",
+            password="StrongPassword123!",
+            is_staff=False,
+        )
+        self.cust_b = Customer.objects.create(
+            user=self.user_b,
+            customer_code="CUST-OB",
+            full_name="Customer B",
+            phone_no="9876543219",
+        )
+        self.espresso = MenuItem.objects.get(item_code="BB-101")
+        self.cappuccino = MenuItem.objects.get(item_code="BB-104")
+        self.table_1 = CafeTable.objects.get(table_label="Table 1")
+
+        self.client_a = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
+        self.client_b = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
+        self.admin_client = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
+
+    def _login_customer(self, client, email, password):
+        client.get(reverse("api_v1:auth_csrf"))
+        csrf = client.cookies["csrftoken"].value
+        r = client.post(
+            reverse("api_v1:auth_login"),
+            data={"email": email, "password": password},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(r.status_code, 200)
+        return client.cookies["csrftoken"].value
+
+    def _login_admin(self):
+        self.admin_client.get(reverse("api_v1:auth_csrf"))
+        csrf = self.admin_client.cookies["csrftoken"].value
+        r = self.admin_client.post(
+            reverse("api_v1:auth_admin_login"),
+            data={"email": "ordadmin@bloomandbitecafe.in", "password": "AdminStrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(r.status_code, 200)
+        return self.admin_client.cookies["csrftoken"].value
+
+    def test_tables_endpoint_and_cart_ownership_isolation(self):
+        tables_resp = self.client_a.get(reverse("api_v1:tables"))
+        self.assertEqual(tables_resp.status_code, 200)
+        self.assertEqual(len(tables_resp.json()), 6)
+
+        # Unauthenticated cart blocked
+        self.assertEqual(self.client_a.get(reverse("api_v1:cart")).status_code, 403)
+
+        csrf_a = self._login_customer(self.client_a, "ord_a@example.com", "StrongPassword123!")
+        csrf_b = self._login_customer(self.client_b, "ord_b@example.com", "StrongPassword123!")
+
+        # Unavailable item cannot be added
+        self.espresso.is_available = False
+        self.espresso.save()
+        bad_add = self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.espresso.id, "quantity": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(bad_add.status_code, 400)
+
+        # Add available item & increment
+        add1 = self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.cappuccino.id, "quantity": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(add1.status_code, 201)
+        self.assertEqual(add1.json()["item_count"], 2)
+        self.assertEqual(add1.json()["subtotal_amount"], "360.00")
+        cart_item_id = add1.json()["items"][0]["id"]
+
+        # Customer B cannot modify Customer A's cart item
+        idor_patch = self.client_b.patch(
+            reverse("api_v1:cart_item_detail", args=[cart_item_id]),
+            data={"quantity": 5},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_b,
+        )
+        self.assertEqual(idor_patch.status_code, 404)
+
+        # Quantity 0 removes item
+        rm_resp = self.client_a.patch(
+            reverse("api_v1:cart_item_detail", args=[cart_item_id]),
+            data={"quantity": 0},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(rm_resp.status_code, 200)
+        self.assertEqual(rm_resp.json()["item_count"], 0)
+
+    def test_atomic_checkout_cash_pending_and_admin_updates(self):
+        csrf_a = self._login_customer(self.client_a, "ord_a@example.com", "StrongPassword123!")
+        csrf_b = self._login_customer(self.client_b, "ord_b@example.com", "StrongPassword123!")
+        csrf_adm = self._login_admin()
+
+        # Empty cart checkout rejected
+        empty_co = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "COUNTER_PICKUP", "payment_method": "UPI"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(empty_co.status_code, 400)
+
+        # Add 2 Cappuccinos (₹180 each = ₹360) and checkout with CASH (DINE_IN requires table_id)
+        self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.cappuccino.id, "quantity": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        no_table = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "DINE_IN", "payment_method": "CASH"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(no_table.status_code, 400)
+
+        ok_co = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": self.table_1.id,
+                "payment_method": "CASH",
+                "masked_details": "Cash at Counter",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(ok_co.status_code, 201)
+        order_data = ok_co.json()
+        order_id = order_data["id"]
+        payment_id = order_data["payments"][0]["id"]
+        self.assertEqual(order_data["total_amount"], "360.00")
+        self.assertEqual(order_data["payments"][0]["payment_status"], "PENDING")
+
+        # Cart cleared after checkout
+        self.assertEqual(self.client_a.get(reverse("api_v1:cart")).json()["item_count"], 0)
+
+        # Menu price change does not alter historical order snapshot
+        self.cappuccino.price = Decimal("250.00")
+        self.cappuccino.save()
+        detail_a = self.client_a.get(reverse("api_v1:order_detail", args=[order_id]))
+        self.assertEqual(detail_a.status_code, 200)
+        self.assertEqual(detail_a.json()["items"][0]["unit_price_snapshot"], "180.00")
+
+        # Customer B cannot access Customer A's order or admin endpoints
+        self.assertEqual(self.client_b.get(reverse("api_v1:order_detail", args=[order_id])).status_code, 404)
+        self.assertEqual(self.client_b.get(reverse("api_v1:admin_orders")).status_code, 403)
+
+        # Admin updates order status & confirms pending cash payment
+        upd_ord = self.admin_client.patch(
+            reverse("api_v1:admin_order_detail", args=[order_id]),
+            data={"order_status": "READY"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(upd_ord.status_code, 200)
+        self.assertEqual(upd_ord.json()["order_status"], "READY")
+
+        confirm_pay = self.admin_client.patch(
+            reverse("api_v1:admin_payment_detail", args=[payment_id]),
+            data={"payment_status": "PAID"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(confirm_pay.status_code, 200)
+        self.assertEqual(confirm_pay.json()["payment_status"], "PAID")
+
+        # Notifications created for Customer A
+        self.assertGreaterEqual(Notification.objects.filter(recipient=self.user_a).count(), 3)

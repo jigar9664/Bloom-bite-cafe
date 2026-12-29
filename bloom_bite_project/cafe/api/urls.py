@@ -18,6 +18,18 @@ from .menu_views import (
     PublicMenuItemDetailView,
     PublicMenuItemListView,
 )
+from .order_views import (
+    AdminOrderDetailView,
+    AdminOrderListView,
+    AdminPaymentDetailView,
+    AdminPaymentListView,
+    CustomerCartItemAddView,
+    CustomerCartItemDetailView,
+    CustomerCartView,
+    CustomerOrderDetailView,
+    CustomerOrderListCreateView,
+    PublicCafeTableListView,
+)
 from .views import HealthCheckView
 
 app_name = "api_v1"
@@ -41,4 +53,15 @@ urlpatterns = [
     path("admin/menu/categories/<int:pk>/", AdminMenuCategoryDetailView.as_view(), name="admin_menu_category_detail"),
     path("admin/menu/items/", AdminMenuItemListCreateView.as_view(), name="admin_menu_items"),
     path("admin/menu/items/<int:pk>/", AdminMenuItemDetailView.as_view(), name="admin_menu_item_detail"),
+    # Tables, Cart, Orders & Payments
+    path("tables/", PublicCafeTableListView.as_view(), name="tables"),
+    path("cart/", CustomerCartView.as_view(), name="cart"),
+    path("cart/items/", CustomerCartItemAddView.as_view(), name="cart_item_add"),
+    path("cart/items/<int:pk>/", CustomerCartItemDetailView.as_view(), name="cart_item_detail"),
+    path("orders/", CustomerOrderListCreateView.as_view(), name="orders"),
+    path("orders/<int:pk>/", CustomerOrderDetailView.as_view(), name="order_detail"),
+    path("admin/orders/", AdminOrderListView.as_view(), name="admin_orders"),
+    path("admin/orders/<int:pk>/", AdminOrderDetailView.as_view(), name="admin_order_detail"),
+    path("admin/payments/", AdminPaymentListView.as_view(), name="admin_payments"),
+    path("admin/payments/<int:pk>/", AdminPaymentDetailView.as_view(), name="admin_payment_detail"),
 ]

@@ -4,7 +4,7 @@ from django.core.validators import RegexValidator
 from django.templatetags.static import static
 from rest_framework import serializers
 
-from cafe.models import Customer, MenuCategory, MenuItem
+from cafe.models import CafeTable, Cart, CartItem, Customer, MenuCategory, MenuItem, Order, OrderItem, Payment
 
 User = get_user_model()
 
@@ -123,3 +123,126 @@ class MenuItemSerializer(serializers.ModelSerializer):
         if not lower.endswith((".jpg", ".jpeg", ".png", ".webp")):
             raise serializers.ValidationError("Image path must end with .jpg, .jpeg, .png, or .webp.")
         return cleaned
+
+
+class CafeTableSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CafeTable
+        fields = ("id", "table_label", "capacity", "is_active")
+
+
+class CartItemSerializer(serializers.ModelSerializer):
+    menu_item_id = serializers.IntegerField(source="menu_item.id", read_only=True)
+    item_code = serializers.CharField(source="menu_item.item_code", read_only=True)
+    name = serializers.CharField(source="menu_item.name", read_only=True)
+    price = serializers.DecimalField(source="menu_item.price", max_digits=10, decimal_places=2, read_only=True)
+    is_available = serializers.BooleanField(source="menu_item.is_available", read_only=True)
+    image_url = serializers.SerializerMethodField()
+    line_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CartItem
+        fields = (
+            "id",
+            "menu_item_id",
+            "item_code",
+            "name",
+            "price",
+            "is_available",
+            "image_url",
+            "quantity",
+            "line_total",
+        )
+
+    def get_image_url(self, obj):
+        return static(obj.menu_item.image_path or "cafe/images/coffee-cappuccino.jpg")
+
+    def get_line_total(self, obj):
+        return f"{obj.menu_item.price * obj.quantity:.2f}"
+
+
+class CartItemAddSerializer(serializers.Serializer):
+    menu_item_id = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1, max_value=50, default=1)
+
+
+class CartItemUpdateSerializer(serializers.Serializer):
+    quantity = serializers.IntegerField(min_value=0, max_value=50)
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OrderItem
+        fields = ("id", "menu_item", "item_name_snapshot", "unit_price_snapshot", "quantity", "line_total")
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+
+    class Meta:
+        model = Payment
+        fields = (
+            "id",
+            "order",
+            "order_number",
+            "customer_name",
+            "transaction_ref",
+            "payment_method",
+            "payment_status",
+            "amount",
+            "masked_details",
+            "paid_at",
+            "created_at",
+        )
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    table_label = serializers.CharField(source="table.table_label", read_only=True, default=None)
+    items = OrderItemSerializer(many=True, read_only=True)
+    payments = PaymentSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Order
+        fields = (
+            "id",
+            "order_number",
+            "customer_name",
+            "service_type",
+            "table",
+            "table_label",
+            "order_status",
+            "subtotal_amount",
+            "discount_amount",
+            "total_amount",
+            "notes",
+            "items",
+            "payments",
+            "created_at",
+        )
+
+
+class CheckoutSerializer(serializers.Serializer):
+    service_type = serializers.ChoiceField(choices=Order.ServiceType.choices, default=Order.ServiceType.DINE_IN)
+    table_id = serializers.IntegerField(required=False, allow_null=True)
+    payment_method = serializers.ChoiceField(choices=Payment.Method.choices)
+    masked_details = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        service_type = attrs.get("service_type")
+        table_id = attrs.get("table_id")
+        if service_type == Order.ServiceType.DINE_IN and not table_id:
+            raise serializers.ValidationError({"table_id": "Please select a table for dine-in orders."})
+        if service_type == Order.ServiceType.COUNTER_PICKUP:
+            attrs["table_id"] = None
+        return attrs
+
+
+class AdminOrderStatusSerializer(serializers.Serializer):
+    order_status = serializers.ChoiceField(choices=Order.Status.choices)
+
+
+class AdminPaymentStatusSerializer(serializers.Serializer):
+    payment_status = serializers.ChoiceField(choices=Payment.Status.choices)

@@ -106,12 +106,49 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+DB_ENGINE = os.environ.get('DB_ENGINE', 'django.db.backends.mysql').strip()
+DB_NAME = os.environ.get('DB_NAME', 'bloom_bite').strip()
+DB_USER = os.environ.get('DB_USER', 'bloom_bite_app').strip()
+DB_PASSWORD = os.environ.get('DB_PASSWORD', '')
+DB_HOST = os.environ.get('DB_HOST', 'localhost').strip()
+DB_PORT = os.environ.get('DB_PORT', '3306').strip()
+DB_TEST_NAME = os.environ.get('DB_TEST_NAME', f'test_{DB_NAME}').strip()
+
+if DB_ENGINE == 'django.db.backends.mysql':
+    if not DB_PASSWORD:
+        raise ImproperlyConfigured(
+            'DB_PASSWORD environment variable is required for MySQL. '
+            'Add it privately to bloom_bite_project/.env.'
+        )
+    DATABASES = {
+        'default': {
+            'ENGINE': DB_ENGINE,
+            'NAME': DB_NAME,
+            'USER': DB_USER,
+            'PASSWORD': DB_PASSWORD,
+            'HOST': DB_HOST,
+            'PORT': DB_PORT,
+            'OPTIONS': {
+                'charset': 'utf8mb4',
+                'init_command': (
+                    "SET sql_mode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,"
+                    "NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', "
+                    "default_storage_engine=INNODB"
+                ),
+            },
+            'TEST': {
+                'NAME': DB_TEST_NAME,
+                'CHARSET': 'utf8mb4',
+            },
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': DB_ENGINE,
+            'NAME': BASE_DIR / DB_NAME if DB_NAME != ':memory:' else DB_NAME,
+        }
+    }
 
 
 # Password validation
@@ -138,7 +175,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Kolkata'
 
 USE_I18N = True
 

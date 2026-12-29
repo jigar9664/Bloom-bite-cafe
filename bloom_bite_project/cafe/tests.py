@@ -1,6 +1,8 @@
+import threading
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import Client, RequestFactory, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
@@ -117,3 +119,424 @@ class WebsiteAndAdminRoutesTests(TestCase):
         ext_client = Client(HTTP_HOST="example.com")
         response = ext_client.get(reverse("cafe:admin_portal"))
         self.assertEqual(response.status_code, 404)
+
+
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from cafe.models import (
+    CafeTable,
+    Customer,
+    EventBooking,
+    EventPackage,
+    Feedback,
+    MenuCategory,
+    MenuItem,
+    Order,
+    OrderItem,
+    Payment,
+    Reservation,
+)
+
+
+class SchemaModelsAndSeedTests(TestCase):
+    def setUp(self):
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.user_a = User.objects.create_user(username="ananya@example.com", email="ananya@example.com", password="StrongPassword123!")
+        self.user_b = User.objects.create_user(username="rohan@example.com", email="rohan@example.com", password="StrongPassword123!")
+        self.cust_a = Customer.objects.create(user=self.user_a, customer_code="CUST-901", full_name="Ananya Patel", phone_no="9876543210")
+        self.cust_b = Customer.objects.create(user=self.user_b, customer_code="CUST-902", full_name="Rohan Mehta", phone_no="9876501234")
+        self.table_2 = CafeTable.objects.get(table_label="Table 1")
+        self.table_4 = CafeTable.objects.get(table_label="Table 3")
+        self.item = MenuItem.objects.get(item_code="BB-104")
+
+    def test_seed_is_idempotent_and_creates_no_fictional_records(self):
+        call_command("seed_cafe_data")
+        self.assertEqual(MenuCategory.objects.count(), 5)
+        self.assertEqual(MenuItem.objects.count(), 30)
+        self.assertEqual(CafeTable.objects.count(), 6)
+        self.assertEqual(list(CafeTable.objects.order_by("id").values_list("capacity", flat=True)), [2, 2, 4, 4, 6, 8])
+        self.assertEqual(EventPackage.objects.count(), 4)
+        self.assertEqual(EventPackage.objects.get(name="Classic Cafe Table").default_duration_minutes, 60)
+        self.assertEqual(EventPackage.objects.get(name="Full Lounge Booking").default_duration_minutes, 180)
+        self.assertEqual(Order.objects.count(), 0)
+        self.assertEqual(Payment.objects.count(), 0)
+        self.assertEqual(Feedback.objects.count(), 0)
+
+    def test_order_totals_dine_in_requirement_and_price_snapshot(self):
+        # Dine-in without table fails both model save() validation and DB constraint
+        with self.assertRaises(ValidationError):
+            Order.objects.create(
+                order_number="ORD-BAD-1",
+                customer=self.cust_a,
+                service_type=Order.ServiceType.DINE_IN,
+                table=None,
+                subtotal_amount=Decimal("180.00"),
+                discount_amount=Decimal("0.00"),
+                total_amount=Decimal("180.00"),
+            )
+
+        # Mismatched total fails model save() and DB constraint (bulk_create)
+        with self.assertRaises(ValidationError):
+            Order.objects.create(
+                order_number="ORD-BAD-2",
+                customer=self.cust_a,
+                service_type=Order.ServiceType.COUNTER_PICKUP,
+                table=None,
+                subtotal_amount=Decimal("180.00"),
+                discount_amount=Decimal("10.00"),
+                total_amount=Decimal("180.00"),
+            )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Order.objects.bulk_create([
+                    Order(
+                        order_number="ORD-BAD-DB",
+                        customer=self.cust_a,
+                        service_type=Order.ServiceType.COUNTER_PICKUP,
+                        table=None,
+                        subtotal_amount=Decimal("180.00"),
+                        discount_amount=Decimal("10.00"),
+                        total_amount=Decimal("180.00"),
+                    )
+                ])
+
+        order = Order.objects.create(
+            order_number="ORD-OK-1",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.DINE_IN,
+            table=self.table_2,
+            subtotal_amount=Decimal("360.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("360.00"),
+        )
+        oi = OrderItem.objects.create(
+            order=order,
+            menu_item=self.item,
+            item_name_snapshot=self.item.name,
+            unit_price_snapshot=self.item.price,
+            quantity=2,
+        )
+        self.assertEqual(oi.line_total, Decimal("360.00"))
+
+        # OrderItem snapshot is immutable once created
+        oi.unit_price_snapshot = Decimal("999.00")
+        with self.assertRaises(ValidationError):
+            oi.save()
+
+        # Updating menu price does not mutate historical OrderItem snapshot
+        self.item.price = Decimal("220.00")
+        self.item.save()
+        oi.refresh_from_db()
+        self.assertEqual(oi.unit_price_snapshot, Decimal("180.00"))
+
+    def test_unique_paid_payment_and_cash_pending_default(self):
+        order = Order.objects.create(
+            order_number="ORD-PAY-1",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            subtotal_amount=Decimal("180.00"),
+            total_amount=Decimal("180.00"),
+        )
+        # Wrong customer or wrong amount must fail
+        with self.assertRaises(ValidationError):
+            Payment.objects.create(
+                order=order,
+                customer=self.cust_b,
+                payment_method=Payment.Method.UPI,
+                amount=Decimal("180.00"),
+            )
+        with self.assertRaises(ValidationError):
+            Payment.objects.create(
+                order=order,
+                customer=self.cust_a,
+                payment_method=Payment.Method.UPI,
+                amount=Decimal("100.00"),
+            )
+
+        cash_payment = Payment.objects.create(
+            order=order,
+            customer=self.cust_a,
+            payment_method=Payment.Method.CASH,
+            amount=Decimal("180.00"),
+        )
+        self.assertEqual(cash_payment.payment_status, Payment.Status.PENDING)
+        self.assertIsNone(cash_payment.paid_order_id)
+
+        cash_payment.payment_status = Payment.Status.PAID
+        cash_payment.save()
+        self.assertEqual(cash_payment.paid_order_id, order.id)
+
+        # Second PAID payment on the same order fails model validation and DB unique constraint
+        with self.assertRaises(ValidationError):
+            Payment.objects.create(
+                order=order,
+                customer=self.cust_a,
+                payment_method=Payment.Method.UPI,
+                payment_status=Payment.Status.PAID,
+                amount=Decimal("180.00"),
+            )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Payment.objects.bulk_create([
+                    Payment(
+                        order=order,
+                        customer=self.cust_a,
+                        payment_method=Payment.Method.UPI,
+                        payment_status=Payment.Status.PAID,
+                        paid_order_id=order.id,
+                        amount=Decimal("180.00"),
+                    )
+                ])
+
+    def test_one_feedback_per_completed_owned_order(self):
+        # Feedback without order is rejected at model and DB levels
+        with self.assertRaises(ValidationError):
+            Feedback.objects.create(feedback_code="FB-NO-ORD", customer=self.cust_a, rating=5, review="No order")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Feedback.objects.bulk_create([
+                    Feedback(feedback_code="FB-NO-ORD-DB", customer=self.cust_a, order=None, rating=5, review="No order")
+                ])
+
+        order = Order.objects.create(
+            order_number="ORD-FB-1",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            subtotal_amount=Decimal("180.00"),
+            total_amount=Decimal("180.00"),
+            order_status=Order.Status.PREPARING,
+        )
+        with self.assertRaises(ValidationError):
+            Feedback.objects.create(feedback_code="FB-1", customer=self.cust_a, order=order, rating=5, review="Early")
+
+        order.order_status = Order.Status.COMPLETED
+        order.save()
+
+        # Different customer cannot review cust_a's order
+        with self.assertRaises(ValidationError):
+            Feedback.objects.create(feedback_code="FB-2", customer=self.cust_b, order=order, rating=5, review="Not mine")
+
+        Feedback.objects.create(feedback_code="FB-3", customer=self.cust_a, order=order, rating=5, review="Great!")
+        with self.assertRaises(ValidationError):
+            Feedback.objects.create(feedback_code="FB-4", customer=self.cust_a, order=order, rating=4, review="Duplicate")
+
+    def test_reservation_event_conflicts_buffer_capacity_and_cancellation(self):
+        future_date = timezone.localdate() + timedelta(days=3)
+
+        # Capacity check (Table 1 holds 2)
+        with self.assertRaises(ValidationError):
+            Reservation.create_safe(
+                reservation_code="RES-CAP",
+                customer=self.cust_a,
+                table=self.table_2,
+                reservation_date=future_date,
+                start_time=time(10, 0),
+                duration_minutes=60,
+                end_time=time(11, 0),
+                guest_count=4,
+            )
+
+        # Opening hours check (before 08:00)
+        with self.assertRaises(ValidationError):
+            Reservation.create_safe(
+                reservation_code="RES-HRS",
+                customer=self.cust_a,
+                table=self.table_2,
+                reservation_date=future_date,
+                start_time=time(7, 30),
+                duration_minutes=60,
+                end_time=time(8, 30),
+                guest_count=2,
+            )
+
+        res = Reservation.create_safe(
+            reservation_code="RES-1",
+            customer=self.cust_a,
+            table=self.table_4,
+            reservation_date=future_date,
+            start_time=time(11, 0),
+            duration_minutes=60,
+            end_time=time(12, 0),
+            guest_count=3,
+        )
+
+        # 15-minute buffer conflict: 12:10 starts within 15 min of 12:00 end
+        with self.assertRaises(ValidationError):
+            Reservation.create_safe(
+                reservation_code="RES-BUF",
+                customer=self.cust_b,
+                table=self.table_4,
+                reservation_date=future_date,
+                start_time=time(12, 10),
+                duration_minutes=60,
+                end_time=time(13, 10),
+                guest_count=2,
+            )
+
+        # Full lounge event booking conflicts with existing reservation on same day/time
+        lounge_pkg = EventPackage.objects.get(name="Full Lounge Booking")
+        with self.assertRaises(ValidationError):
+            EventBooking.create_safe(
+                booking_code="EVT-CONFLICT",
+                customer=self.cust_b,
+                package=lounge_pkg,
+                event_type="Private Lounge Event",
+                event_date=future_date,
+                start_time=time(11, 30),
+                duration_minutes=120,
+                end_time=time(13, 30),
+                guest_count=15,
+            )
+
+        # Cancellation succeeds > 120 min before start, and fails within 120 min (e.g., 90 min before)
+        near_now = timezone.make_aware(datetime.combine(future_date, time(9, 30)), timezone.get_current_timezone())
+        with self.assertRaises(ValidationError):
+            res.cancel(now=near_now)
+        res.cancel(now=timezone.now())
+        self.assertEqual(res.status, Reservation.Status.CANCELLED)
+
+        # EventBooking cancellation notice is 1440 minutes (24 hours)
+        evt = EventBooking.create_safe(
+            booking_code="EVT-CANCEL-1",
+            customer=self.cust_a,
+            package=lounge_pkg,
+            event_type="Private Lounge Event",
+            event_date=future_date,
+            start_time=time(14, 0),
+            duration_minutes=180,
+            end_time=time(17, 0),
+            guest_count=15,
+        )
+        within_24h = timezone.make_aware(datetime.combine(future_date, time(10, 0)), timezone.get_current_timezone())
+        with self.assertRaises(ValidationError):
+            evt.cancel(now=within_24h)
+        evt.cancel(now=timezone.now())
+        self.assertEqual(evt.booking_status, EventBooking.Status.CANCELLED)
+
+    def test_transaction_rollback_leaves_no_partial_records(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Order.objects.create(
+                    order_number="ORD-ROLLBACK",
+                    customer=self.cust_a,
+                    service_type=Order.ServiceType.COUNTER_PICKUP,
+                    subtotal_amount=Decimal("100.00"),
+                    total_amount=Decimal("100.00"),
+                )
+                raise IntegrityError("Simulated failure")
+        self.assertFalse(Order.objects.filter(order_number="ORD-ROLLBACK").exists())
+
+
+class ConcurrentMySQLBookingTests(TransactionTestCase):
+    def setUp(self):
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        u1 = User.objects.create_user(username="c1@example.com", email="c1@example.com", password="StrongPassword123!")
+        u2 = User.objects.create_user(username="c2@example.com", email="c2@example.com", password="StrongPassword123!")
+        self.cust1 = Customer.objects.create(user=u1, customer_code="CUST-C1", full_name="Guest One", phone_no="9876543211")
+        self.cust2 = Customer.objects.create(user=u2, customer_code="CUST-C2", full_name="Guest Two", phone_no="9876543212")
+        self.table = CafeTable.objects.get(table_label="Table 3")
+        self.lounge_pkg = EventPackage.objects.get(name="Full Lounge Booking")
+
+    def test_concurrent_reservations_same_table_only_one_succeeds(self):
+        from django.db import connection
+
+        target_date = timezone.localdate() + timedelta(days=5)
+        barrier = threading.Barrier(2)
+        results = []
+
+        def worker(code, cust):
+            try:
+                barrier.wait(timeout=5)
+                Reservation.create_safe(
+                    reservation_code=code,
+                    customer=cust,
+                    table=self.table,
+                    reservation_date=target_date,
+                    start_time=time(16, 0),
+                    duration_minutes=60,
+                    end_time=time(17, 0),
+                    guest_count=2,
+                )
+                results.append("ok")
+            except ValidationError:
+                results.append("conflict")
+            finally:
+                connection.close()
+
+        t1 = threading.Thread(target=worker, args=("RES-CONC-1", self.cust1))
+        t2 = threading.Thread(target=worker, args=("RES-CONC-2", self.cust2))
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+
+        self.assertEqual(sorted(results), ["conflict", "ok"])
+        self.assertEqual(Reservation.objects.filter(reservation_date=target_date).count(), 1)
+
+    def test_concurrent_reservation_and_full_lounge_event_only_one_succeeds(self):
+        from django.db import connection
+
+        target_date = timezone.localdate() + timedelta(days=6)
+        barrier = threading.Barrier(2)
+        results = []
+
+        def book_res():
+            try:
+                barrier.wait(timeout=5)
+                Reservation.create_safe(
+                    reservation_code="RES-L-1",
+                    customer=self.cust1,
+                    table=self.table,
+                    reservation_date=target_date,
+                    start_time=time(15, 0),
+                    duration_minutes=60,
+                    end_time=time(16, 0),
+                    guest_count=2,
+                )
+                results.append("res_ok")
+            except ValidationError:
+                results.append("conflict")
+            finally:
+                connection.close()
+
+        def book_lounge():
+            try:
+                barrier.wait(timeout=5)
+                EventBooking.create_safe(
+                    booking_code="EVT-L-1",
+                    customer=self.cust2,
+                    package=self.lounge_pkg,
+                    event_type="Private Lounge Event",
+                    event_date=target_date,
+                    start_time=time(14, 0),
+                    duration_minutes=180,
+                    end_time=time(17, 0),
+                    guest_count=16,
+                )
+                results.append("evt_ok")
+            except ValidationError:
+                results.append("conflict")
+            finally:
+                connection.close()
+
+        t1 = threading.Thread(target=book_res)
+        t2 = threading.Thread(target=book_lounge)
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+
+        self.assertEqual(results.count("conflict"), 1)
+        total_created = (
+            Reservation.objects.filter(reservation_date=target_date).count()
+            + EventBooking.objects.filter(event_date=target_date).count()
+        )
+        self.assertEqual(total_created, 1)

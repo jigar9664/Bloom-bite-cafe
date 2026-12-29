@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jquery-nice-select/1.1.0/css/nice-select.min.css" integrity="sha512-CruCP+TD3yXzlvvijET8wV5WxxEh5H8P4cmz0RFbKK6FlZ2sYl3AEsKlLPHbniXKSrDdFewhbmBK5skbdsASbQ==" crossorigin="anonymous" />
   {% endblock %}
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=7" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=8" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}?v=2" rel="stylesheet" />
 </head>
 
@@ -160,7 +160,7 @@
     window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
     window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
   </script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=4"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=5"></script>
   {% block extra_scripts %}{% endblock %}
 </body>
 

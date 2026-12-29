@@ -8,13 +8,14 @@
     "use strict";
 
     var KEYS = {
-        cart: "bb_cart_v1",
-        orders: "bb_orders_v1",
         bookings: "bb_bookings_v1",
         feedback: "bb_feedback_v1"
     };
 
     var currentUser = null;
+    var currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
+    var customerOrders = [];
+    var cafeTables = [];
 
     function isDemoEnabled() {
         return window.BB_DEMO_MODE !== false;
@@ -87,6 +88,54 @@
             .catch(function () { currentUser = null; return null; });
     }
 
+    function fetchTables() {
+        return fetch("/api/v1/tables/", { credentials: "same-origin" })
+            .then(function (res) { return res.ok ? res.json() : []; })
+            .then(function (data) {
+                cafeTables = data || [];
+                var $coTable = $("#coTable");
+                if ($coTable.length && cafeTables.length) {
+                    var opts = cafeTables.map(function (t) {
+                        return '<option value="' + t.id + '">' + esc(t.table_label) + ' (' + t.capacity + ' seats)</option>';
+                    }).join("") + '<option value="COUNTER_PICKUP">Counter Pickup</option>';
+                    $coTable.html(opts);
+                }
+                return cafeTables;
+            })
+            .catch(function () { return []; });
+    }
+
+    function fetchCart() {
+        if (!currentUser) {
+            currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
+            updateCartBadge();
+            return Promise.resolve(currentCart);
+        }
+        return fetch("/api/v1/cart/", { credentials: "same-origin" })
+            .then(function (res) { return res.ok ? res.json() : { items: [], item_count: 0, subtotal_amount: "0.00" }; })
+            .then(function (data) {
+                currentCart = data;
+                updateCartBadge();
+                return data;
+            })
+            .catch(function () {
+                currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
+                updateCartBadge();
+                return currentCart;
+            });
+    }
+
+    function fetchCustomerOrders() {
+        if (!currentUser) {
+            customerOrders = [];
+            return Promise.resolve([]);
+        }
+        return fetch("/api/v1/orders/", { credentials: "same-origin" })
+            .then(function (res) { return res.ok ? res.json() : []; })
+            .then(function (data) { customerOrders = data || []; return customerOrders; })
+            .catch(function () { customerOrders = []; return []; });
+    }
+
     function readStore(key, fallback) {
         try {
             var raw = localStorage.getItem(key);
@@ -148,36 +197,10 @@
         }, 3200);
     }
 
-    // Seed sample orders / feedback / bookings only when demo mode is enabled
+    // Seed sample bookings / feedback only when demo mode is enabled (until Phases 8-9)
     function seedDemoData() {
         if (!isDemoEnabled()) {
             return;
-        }
-        if (!localStorage.getItem(KEYS.orders)) {
-            writeStore(KEYS.orders, [
-                {
-                    order_id: "ORD-2401",
-                    customer_name: "Krunal Desai",
-                    table_no: "Table 3",
-                    items: [{ name: "Cappuccino", qty: 2, price: 180 }, { name: "Veg Puff", qty: 2, price: 90 }],
-                    total_amount: 540,
-                    payment_method: "UPI",
-                    payment_status: "Paid (Demo)",
-                    order_date: todayISO(),
-                    order_status: "Preparing"
-                },
-                {
-                    order_id: "ORD-2402",
-                    customer_name: "Jigar Prajapati",
-                    table_no: "Counter Pickup",
-                    items: [{ name: "Classic Cold Coffee", qty: 1, price: 180 }, { name: "Chocolate Brownie", qty: 1, price: 160 }],
-                    total_amount: 340,
-                    payment_method: "Card",
-                    payment_status: "Paid (Demo)",
-                    order_date: todayISO(),
-                    order_status: "Ready"
-                }
-            ]);
         }
         if (!localStorage.getItem(KEYS.bookings)) {
             writeStore(KEYS.bookings, [
@@ -382,28 +405,24 @@
         $("body").css("overflow", "");
     }
 
-    // Cart rendering & badge update
-    function getCart() {
-        return readStore(KEYS.cart, []);
-    }
-
-    function saveCart(cart) {
-        writeStore(KEYS.cart, cart);
-        updateCartBadge();
-    }
-
+    // Cart rendering & badge update (backed by /api/v1/cart/)
     function updateCartBadge() {
-        var cart = getCart();
-        var count = cart.reduce(function (sum, item) { return sum + (item.qty || 1); }, 0);
+        var count = Number((currentCart && currentCart.item_count) || 0);
         $(".cart-count").text(count).attr("data-count", count);
     }
 
     function renderCart() {
-        var cart = getCart();
+        var items = (currentCart && currentCart.items) || [];
         var $body = $("#bbCartItems");
-        var total = 0;
 
-        if (!cart.length) {
+        if (!currentUser) {
+            $body.html('<p class="text-muted py-4 text-center">Sign in to your customer account to add items and place an in-cafe order.</p>');
+            $("#bbCartTotal").text(formatINR(0));
+            $("#bbOpenCheckoutBtn").prop("disabled", true);
+            return;
+        }
+
+        if (!items.length) {
             $body.html('<p class="text-muted py-4 text-center">Your cart is empty. Add coffee, chai, snacks, or desserts from the menu.</p>');
             $("#bbCartTotal").text(formatINR(0));
             $("#bbOpenCheckoutBtn").prop("disabled", true);
@@ -411,51 +430,51 @@
         }
 
         $("#bbOpenCheckoutBtn").prop("disabled", false);
-        var html = cart.map(function (item, idx) {
-            var lineTotal = item.price * item.qty;
-            total += lineTotal;
+        var html = items.map(function (item) {
             return '' +
                 '<div class="cart_item_row">' +
-                '  <img src="' + esc(item.image || ((window.BB_STATIC_IMAGES_URL || "images/") + "coffee-cappuccino.jpg")) + '" alt="' + esc(item.name) + '">' +
+                '  <img src="' + esc(item.image_url || ((window.BB_STATIC_IMAGES_URL || "images/") + "coffee-cappuccino.jpg")) + '" alt="' + esc(item.name) + '">' +
                 '  <div>' +
                 '    <p class="cart_item_title">' + esc(item.name) + '</p>' +
-                '    <p class="cart_item_price">' + formatINR(item.price) + ' each &nbsp;&middot;&nbsp; ' + formatINR(lineTotal) + '</p>' +
-                '    <button type="button" class="qty_remove_btn" data-remove-idx="' + idx + '">Remove</button>' +
+                '    <p class="cart_item_price">' + formatINR(item.price) + ' each &nbsp;&middot;&nbsp; ' + formatINR(item.line_total) + '</p>' +
+                '    <button type="button" class="qty_remove_btn" data-remove-id="' + item.id + '">Remove</button>' +
                 '  </div>' +
                 '  <div class="qty_controls">' +
-                '    <button type="button" class="qty_btn" data-qty-idx="' + idx + '" data-delta="-1" aria-label="Decrease quantity">&minus;</button>' +
-                '    <span>' + item.qty + '</span>' +
-                '    <button type="button" class="qty_btn" data-qty-idx="' + idx + '" data-delta="1" aria-label="Increase quantity">+</button>' +
+                '    <button type="button" class="qty_btn" data-qty-id="' + item.id + '" data-qty-next="' + (item.quantity - 1) + '" aria-label="Decrease quantity">&minus;</button>' +
+                '    <span>' + item.quantity + '</span>' +
+                '    <button type="button" class="qty_btn" data-qty-id="' + item.id + '" data-qty-next="' + (item.quantity + 1) + '" aria-label="Increase quantity">+</button>' +
                 '  </div>' +
                 '</div>';
         }).join("");
 
         $body.html(html);
-        $("#bbCartTotal").text(formatINR(total));
+        $("#bbCartTotal").text(formatINR(currentCart.subtotal_amount || 0));
     }
 
-    function addToCart(name, price, image) {
-        var cart = getCart();
-        var found = null;
-        for (var i = 0; i < cart.length; i++) {
-            if (cart[i].name === name) {
-                found = cart[i];
-                break;
-            }
+    function addToCart(menuItemId, name, price) {
+        if (!currentUser) {
+            activeAccountTab = "login";
+            renderAccountModal();
+            openOverlay("#bbAccountOverlay");
+            showToast("Please sign in to add " + name + " to your cart.");
+            return Promise.resolve(null);
         }
-        if (found) {
-            found.qty += 1;
-        } else {
-            cart.push({ name: name, price: Number(price), image: image || ((window.BB_STATIC_IMAGES_URL || "images/") + "coffee-cappuccino.jpg"), qty: 1 });
-        }
-        saveCart(cart);
-        showToast("Added " + name + " (" + formatINR(price) + ") to cart.");
+        return apiRequest("POST", "/api/v1/cart/items/", { menu_item_id: Number(menuItemId), quantity: 1 })
+            .then(function (cartData) {
+                currentCart = cartData;
+                updateCartBadge();
+                showToast("Added " + name + " (" + formatINR(price) + ") to cart.");
+                return cartData;
+            })
+            .catch(function (err) {
+                showToast(err.message);
+                return null;
+            });
     }
 
     // Account modal rendering
     var activeAccountTab = "login";
     function renderAccountModal() {
-        var orders = isDemoEnabled() ? readStore(KEYS.orders, []) : [];
         var bookings = isDemoEnabled() ? readStore(KEYS.bookings, []) : [];
         var $body = $("#bbAccountBody");
 
@@ -465,7 +484,7 @@
                 ? '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "profile" ? "active" : "") + '" data-acc-tab="profile">Profile</button>'
                 : '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "login" ? "active" : "") + '" data-acc-tab="login">Login</button>' +
                   '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "register" ? "active" : "") + '" data-acc-tab="register">Register</button>') +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders">Orders (Demo: ' + orders.length + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders">Orders (' + customerOrders.length + ')</button>' +
             '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings">Bookings (Demo: ' + bookings.length + ')</button>' +
             '</div>';
 
@@ -508,20 +527,27 @@
                 '</form>' +
                 '<button type="button" class="bb_btn_secondary" id="bbLogoutBtn">Sign Out</button>';
         } else if (activeAccountTab === "orders") {
-            content = '<p class="text-muted mb-2" style="font-size:12.5px;">UI Demo only: order history API will be connected in a later phase.</p>' + (orders.length
-                ? orders.slice().reverse().map(function (ord) {
-                    var summary = (ord.items || []).map(function (it) { return it.qty + "x " + it.name; }).join(", ");
-                    return '' +
-                        '<div class="bb_record_card">' +
-                        '  <div class="d-flex justify-content-between align-items-center mb-1">' +
-                        '    <strong>' + esc(ord.order_id) + '</strong>' +
-                        '    <span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span>' +
-                        '  </div>' +
-                        '  <p class="mb-1">' + esc(summary) + '</p>' +
-                        '  <p class="mb-0 text-muted">' + formatINR(ord.total_amount) + ' via ' + esc(ord.payment_method) + ' &middot; ' + esc(ord.table_no || "Dine-in") + ' &middot; ' + esc(ord.order_date) + '</p>' +
-                        '</div>';
-                }).join("")
-                : '<p class="text-muted">No demo orders yet. Add menu items to your cart to preview checkout.</p>');
+            if (!currentUser) {
+                content = '<p class="text-muted">Sign in to view your in-cafe order history.</p>';
+            } else {
+                content = customerOrders.length
+                    ? customerOrders.map(function (ord) {
+                        var summary = (ord.items || []).map(function (it) { return it.quantity + "x " + it.item_name_snapshot; }).join(", ");
+                        var pay = (ord.payments && ord.payments[0]) || {};
+                        var serviceTxt = ord.table_label || "Counter Pickup";
+                        var dateTxt = ord.created_at ? ord.created_at.slice(0, 10) : "";
+                        return '' +
+                            '<div class="bb_record_card">' +
+                            '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                            '    <strong>' + esc(ord.order_number) + '</strong>' +
+                            '    <span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span>' +
+                            '  </div>' +
+                            '  <p class="mb-1">' + esc(summary) + '</p>' +
+                            '  <p class="mb-0 text-muted">' + formatINR(ord.total_amount) + ' via ' + esc(pay.payment_method || "-") + ' (' + esc(pay.payment_status || "") + ') &middot; ' + esc(serviceTxt) + ' &middot; ' + esc(dateTxt) + '</p>' +
+                            '</div>';
+                    }).join("")
+                    : '<p class="text-muted">No orders yet. Add menu items to your cart and place an in-cafe order.</p>';
+            }
         } else {
             content = '<p class="text-muted mb-2" style="font-size:12.5px;">UI Demo only: booking history API will be connected in a later phase.</p>' + (bookings.length
                 ? bookings.slice().reverse().map(function (b) {
@@ -592,14 +618,14 @@
                     return '' +
                         '<div class="col-6 menu-item-col ' + esc(it.category_slug) + '">' +
                         '  <div class="box">' +
-                        '    <div class="img-box"><img src="' + esc(it.image_url) + '" alt="' + esc(it.name) + '" loading="lazy"></div>' +
+                        '    <div class="img-box"><img src="' + esc(it.image_url) + '" alt="' + esc(it.name) + '" loading="lazy" decoding="async"></div>' +
                         '    <div class="detail-box">' +
                         '      <div class="item_meta_row"><h5>' + esc(it.name) + '</h5>' + availBadge + '</div>' +
                         '      <p>' + esc(it.description) + '</p>' +
                         '      <div class="options"><h6>&#8377;' + priceNum + '</h6>' +
                         '        <div class="option_actions">' +
-                        '          <button type="button" class="menu_buy_btn" data-item="' + esc(it.name) + '" data-price="' + priceNum + '" aria-label="Buy ' + esc(it.name) + ' now"' + disabledAttrs + '>Buy</button>' +
-                        '          <a href="#" class="menu_demo_btn" data-item="' + esc(it.name) + '" data-price="' + priceNum + '" aria-label="Add ' + esc(it.name) + ' to cart"' + disabledAttrs + '><i class="fa fa-shopping-cart" aria-hidden="true"></i></a>' +
+                        '          <button type="button" class="menu_buy_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceNum + '" aria-label="Buy ' + esc(it.name) + ' now"' + disabledAttrs + '>Buy</button>' +
+                        '          <a href="#" class="menu_demo_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceNum + '" aria-label="Add ' + esc(it.name) + ' to cart"' + disabledAttrs + '><i class="fa fa-shopping-cart" aria-hidden="true"></i></a>' +
                         '        </div>' +
                         '      </div>' +
                         '    </div>' +
@@ -746,32 +772,22 @@
         if (!$("#adminDashboard").length) {
             return;
         }
-        var orders = isDemoEnabled() ? readStore(KEYS.orders, []) : [];
         var bookings = isDemoEnabled() ? readStore(KEYS.bookings, []) : [];
         var feedback = isDemoEnabled() ? readStore(KEYS.feedback, []) : [];
 
-        var revenue = orders.reduce(function (sum, o) { return sum + Number(o.total_amount || 0); }, 0);
         var avgRating = feedback.length
             ? (feedback.reduce(function (s, f) { return s + Number(f.rating || 0); }, 0) / feedback.length).toFixed(1)
             : "0.0";
 
-        $("#statTotalOrders").text(orders.length);
-        $("#statTotalRevenue").text(formatINR(revenue));
         $("#statTotalBookings").text(bookings.length);
         $("#statAvgRating").text(avgRating + " / 5");
 
-        if ($("#adminRecentOrdersTbody").length) {
-            $("#adminRecentOrdersTbody").html(
-                orders.length ? orders.slice().reverse().slice(0, 5).map(function (ord) {
-                    return '' +
-                        '<tr>' +
-                        '  <td><strong>' + esc(ord.order_id) + '</strong></td>' +
-                        '  <td>' + esc(ord.customer_name) + '</td>' +
-                        '  <td>' + formatINR(ord.total_amount) + '</td>' +
-                        '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
-                        '</tr>';
-                }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No orders yet.</td></tr>'
-            );
+        if ($("#statTotalOrders").length || $("#adminRecentOrdersTbody").length || $("#adminOrdersTbody").length || $("#adminReportPaymentsTbody").length) {
+            loadAdminOrdersPortal();
+        }
+
+        if ($("#adminPaymentsTbody").length) {
+            loadAdminPaymentsPortal();
         }
 
         if ($("#adminRecentBookingsTbody").length) {
@@ -790,46 +806,6 @@
 
         if ($("#adminMenuTbody").length) {
             loadAdminMenuPortal();
-        }
-
-        if ($("#adminOrdersTbody").length) {
-            $("#adminOrdersTbody").html(
-                orders.length ? orders.slice().reverse().map(function (ord) {
-                    var itemsTxt = (ord.items || []).map(function (it) { return it.qty + "x " + it.name; }).join(", ");
-                    return '' +
-                        '<tr>' +
-                        '  <td><strong>' + esc(ord.order_id) + '</strong></td>' +
-                        '  <td>' + esc(ord.customer_name) + (ord.table_no ? '<br><small class="text-muted">' + esc(ord.table_no) + '</small>' : '') + '</td>' +
-                        '  <td>' + esc(itemsTxt) + '</td>' +
-                        '  <td>' + formatINR(ord.total_amount) + '</td>' +
-                        '  <td>' + esc(ord.payment_method) + '</td>' +
-                        '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
-                        '  <td>' +
-                        '    <select class="admin_status_select" data-order-select="' + esc(ord.order_id) + '" aria-label="Update status for ' + esc(ord.order_id) + '">' +
-                        '      <option value="Preparing"' + (ord.order_status === "Preparing" ? " selected" : "") + '>Preparing</option>' +
-                        '      <option value="Ready"' + (ord.order_status === "Ready" ? " selected" : "") + '>Ready</option>' +
-                        '      <option value="Completed"' + (ord.order_status === "Completed" ? " selected" : "") + '>Completed</option>' +
-                        '    </select>' +
-                        '  </td>' +
-                        '</tr>';
-                }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No orders yet.</td></tr>'
-            );
-        }
-
-        if ($("#adminPaymentsTbody").length) {
-            $("#adminPaymentsTbody").html(
-                orders.length ? orders.slice().reverse().map(function (ord) {
-                    return '' +
-                        '<tr>' +
-                        '  <td><strong>' + esc(ord.order_id) + '</strong></td>' +
-                        '  <td>' + esc(ord.customer_name) + '</td>' +
-                        '  <td>' + esc(ord.payment_method || "UPI") + '</td>' +
-                        '  <td>' + esc(ord.payment_detail || ord.table_no || "-") + '</td>' +
-                        '  <td>' + formatINR(ord.total_amount) + '</td>' +
-                        '  <td><span class="status_badge is-confirmed">Recorded (Demo)</span></td>' +
-                        '</tr>';
-                }).join("") : '<tr><td colspan="6" class="text-muted text-center py-3">No payment records yet.</td></tr>'
-            );
         }
 
         if ($("#adminReservationsTbody").length) {
@@ -901,6 +877,115 @@
                     $("#adminReportCategoriesTbody").html('<tr><td colspan="3" class="text-muted text-center py-3">Unable to load menu report.</td></tr>');
                 });
         }
+    }
+
+    function loadAdminOrdersPortal() {
+        fetch("/api/v1/admin/orders/", { credentials: "same-origin" })
+            .then(function (r) {
+                if (!r.ok) { throw new Error("Failed to load orders"); }
+                return r.json();
+            })
+            .then(function (orders) {
+                var revenue = orders.reduce(function (sum, o) {
+                    return o.order_status !== "CANCELLED" ? sum + Number(o.total_amount || 0) : sum;
+                }, 0);
+                $("#statTotalOrders").text(orders.length);
+                $("#statTotalRevenue").text(formatINR(revenue));
+
+                if ($("#adminRecentOrdersTbody").length) {
+                    $("#adminRecentOrdersTbody").html(
+                        orders.length ? orders.slice(0, 5).map(function (ord) {
+                            return '' +
+                                '<tr>' +
+                                '  <td><strong>' + esc(ord.order_number) + '</strong></td>' +
+                                '  <td>' + esc(ord.customer_name) + '</td>' +
+                                '  <td>' + formatINR(ord.total_amount) + '</td>' +
+                                '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No orders yet.</td></tr>'
+                    );
+                }
+
+                if ($("#adminOrdersTbody").length) {
+                    $("#adminOrdersTbody").html(
+                        orders.length ? orders.map(function (ord) {
+                            var itemsTxt = (ord.items || []).map(function (it) { return it.quantity + "x " + it.item_name_snapshot; }).join(", ");
+                            var pay = (ord.payments && ord.payments[0]) || {};
+                            var serviceTxt = ord.table_label || "Counter Pickup";
+                            return '' +
+                                '<tr>' +
+                                '  <td><strong>' + esc(ord.order_number) + '</strong></td>' +
+                                '  <td>' + esc(ord.customer_name) + '<br><small class="text-muted">' + esc(serviceTxt) + '</small></td>' +
+                                '  <td>' + esc(itemsTxt) + '</td>' +
+                                '  <td>' + formatINR(ord.total_amount) + '</td>' +
+                                '  <td>' + esc(pay.payment_method || "-") + ' (' + esc(pay.payment_status || "") + ')</td>' +
+                                '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
+                                '  <td>' +
+                                '    <select class="admin_status_select" data-order-select="' + ord.id + '" aria-label="Update status for ' + esc(ord.order_number) + '">' +
+                                '      <option value="PREPARING"' + (ord.order_status === "PREPARING" ? " selected" : "") + '>Preparing</option>' +
+                                '      <option value="READY"' + (ord.order_status === "READY" ? " selected" : "") + '>Ready</option>' +
+                                '      <option value="COMPLETED"' + (ord.order_status === "COMPLETED" ? " selected" : "") + '>Completed</option>' +
+                                '      <option value="CANCELLED"' + (ord.order_status === "CANCELLED" ? " selected" : "") + '>Cancelled</option>' +
+                                '    </select>' +
+                                '  </td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No orders yet.</td></tr>'
+                    );
+                }
+
+                if ($("#adminReportPaymentsTbody").length) {
+                    var payMap = {};
+                    orders.forEach(function (ord) {
+                        var pay = (ord.payments && ord.payments[0]) || {};
+                        var m = pay.payment_method || "UNKNOWN";
+                        if (!payMap[m]) { payMap[m] = { count: 0, total: 0 }; }
+                        payMap[m].count += 1;
+                        payMap[m].total += Number(ord.total_amount || 0);
+                    });
+                    var payKeys = Object.keys(payMap);
+                    $("#adminReportPaymentsTbody").html(
+                        payKeys.length ? payKeys.map(function (k) {
+                            return '<tr><td><strong>' + esc(k) + '</strong></td><td>' + payMap[k].count + '</td><td>' + formatINR(payMap[k].total) + '</td></tr>';
+                        }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No order data yet.</td></tr>'
+                    );
+                }
+            })
+            .catch(function () {
+                if ($("#adminOrdersTbody").length) {
+                    $("#adminOrdersTbody").html('<tr><td colspan="7" class="text-muted text-center py-3">Unable to load orders.</td></tr>');
+                }
+            });
+    }
+
+    function loadAdminPaymentsPortal() {
+        var $tbody = $("#adminPaymentsTbody");
+        if (!$tbody.length) { return; }
+        fetch("/api/v1/admin/payments/", { credentials: "same-origin" })
+            .then(function (r) {
+                if (!r.ok) { throw new Error("Failed to load payments"); }
+                return r.json();
+            })
+            .then(function (payments) {
+                $tbody.html(
+                    payments.length ? payments.map(function (p) {
+                        var actionCell = p.payment_status === "PENDING"
+                            ? '<button type="button" class="admin_action_btn" data-confirm-payment-id="' + p.id + '">Confirm Paid</button>'
+                            : '<span class="status_badge ' + statusClass(p.payment_status) + '">' + esc(p.payment_status) + '</span>';
+                        return '' +
+                            '<tr>' +
+                            '  <td><strong>' + esc(p.order_number) + '</strong></td>' +
+                            '  <td>' + esc(p.customer_name) + '</td>' +
+                            '  <td>' + esc(p.payment_method) + '</td>' +
+                            '  <td>' + esc(p.masked_details || "-") + '</td>' +
+                            '  <td>' + formatINR(p.amount) + '</td>' +
+                            '  <td>' + actionCell + '</td>' +
+                            '</tr>';
+                    }).join("") : '<tr><td colspan="6" class="text-muted text-center py-3">No payment records yet.</td></tr>'
+                );
+            })
+            .catch(function () {
+                $tbody.html('<tr><td colspan="6" class="text-muted text-center py-3">Unable to load payments.</td></tr>');
+            });
     }
 
     function loadAdminMenuPortal() {
@@ -986,11 +1071,15 @@
         injectSharedModals();
         updateCartBadge();
         loadPublicMenu();
+        fetchTables();
         renderSavedBookings();
         renderFeedbackList();
         renderAdminPortal();
         ensureCsrfCookie();
-        fetchCurrentUser();
+        fetchCurrentUser().then(function () {
+            fetchCart();
+            fetchCustomerOrders();
+        });
 
         if (typeof $.fn.niceSelect === "function" && $("select.nice-select").length) {
             $("select.nice-select").niceSelect();
@@ -999,14 +1088,18 @@
         // Open Cart Drawer
         $(document).on("click", ".js-open-cart", function (e) {
             e.preventDefault();
-            renderCart();
-            openOverlay("#bbCartOverlay");
+            fetchCart().then(function () {
+                renderCart();
+                openOverlay("#bbCartOverlay");
+            });
         });
 
         // Open Account Modal
         $(document).on("click", ".js-open-account", function (e) {
             e.preventDefault();
             fetchCurrentUser().then(function () {
+                return fetchCustomerOrders();
+            }).then(function () {
                 activeAccountTab = currentUser ? "profile" : "login";
                 renderAccountModal();
                 openOverlay("#bbAccountOverlay");
@@ -1026,85 +1119,89 @@
             }
         });
 
-        // Add to cart button on menu cards (blocked in production until Phase 7+)
+        // Add to cart button on menu cards (backed by /api/v1/cart/)
         $(document).on("click", ".menu_demo_btn", function (e) {
             e.preventDefault();
-            if (!isDemoEnabled()) {
-                showToast("Cart and ordering are not enabled in production yet.");
-                return;
-            }
             var $btn = $(this);
             if ($btn.attr("aria-disabled") === "true") {
                 showToast("This item is currently marked sold out.");
                 return;
             }
+            var itemId = $btn.attr("data-item-id");
             var name = $btn.attr("data-item") || $.trim($btn.closest(".box").find("h5").text());
             var priceAttr = $btn.attr("data-price") || "";
             var priceNum = Number(String(priceAttr).replace(/[^\d.]/g, "")) || 0;
-            var img = $btn.closest(".box").find("img").attr("src") || "";
-            addToCart(name, priceNum, img);
+            addToCart(itemId, name, priceNum);
         });
 
-        // Buy button on menu cards: add item and go directly to Checkout & Payment (demo only)
+        // Buy button on menu cards: add item to MySQL cart and go directly to Checkout
         $(document).on("click", ".menu_buy_btn", function (e) {
             e.preventDefault();
-            if (!isDemoEnabled()) {
-                showToast("Online checkout is not enabled in production yet.");
-                return;
-            }
             var $btn = $(this);
             if ($btn.attr("aria-disabled") === "true") {
                 showToast("This item is currently marked sold out.");
                 return;
             }
+            var itemId = $btn.attr("data-item-id");
             var name = $btn.attr("data-item") || $.trim($btn.closest(".box").find("h5").text());
             var priceAttr = $btn.attr("data-price") || "";
             var priceNum = Number(String(priceAttr).replace(/[^\d.]/g, "")) || 0;
-            var img = $btn.closest(".box").find("img").attr("src") || "";
-            addToCart(name, priceNum, img);
-            openCheckoutModal();
+            addToCart(itemId, name, priceNum).then(function (cartData) {
+                if (cartData) {
+                    openCheckoutModal();
+                }
+            });
         });
 
-        // Cart quantity / remove / clear
-        $(document).on("click", "[data-qty-idx]", function () {
-            var idx = Number($(this).attr("data-qty-idx"));
-            var delta = Number($(this).attr("data-delta"));
-            var cart = getCart();
-            if (!cart[idx]) { return; }
-            cart[idx].qty += delta;
-            if (cart[idx].qty <= 0) { cart.splice(idx, 1); }
-            saveCart(cart);
-            renderCart();
+        // Cart quantity / remove / clear (MySQL /api/v1/cart/)
+        $(document).on("click", "[data-qty-id]", function () {
+            var id = $(this).attr("data-qty-id");
+            var nextQty = Number($(this).attr("data-qty-next"));
+            apiRequest("PATCH", "/api/v1/cart/items/" + id + "/", { quantity: nextQty })
+                .then(function (cartData) {
+                    currentCart = cartData;
+                    updateCartBadge();
+                    renderCart();
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
-        $(document).on("click", "[data-remove-idx]", function () {
-            var idx = Number($(this).attr("data-remove-idx"));
-            var cart = getCart();
-            cart.splice(idx, 1);
-            saveCart(cart);
-            renderCart();
+        $(document).on("click", "[data-remove-id]", function () {
+            var id = $(this).attr("data-remove-id");
+            apiRequest("DELETE", "/api/v1/cart/items/" + id + "/")
+                .then(function (cartData) {
+                    currentCart = cartData;
+                    updateCartBadge();
+                    renderCart();
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
         $(document).on("click", "#bbClearCartBtn", function () {
-            saveCart([]);
-            renderCart();
+            apiRequest("DELETE", "/api/v1/cart/")
+                .then(function (cartData) {
+                    currentCart = cartData;
+                    updateCartBadge();
+                    renderCart();
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
         // Open Checkout & Payment modal directly
         function openCheckoutModal() {
-            var cart = getCart();
-            if (!cart.length) { return; }
-            var total = cart.reduce(function (s, i) { return s + i.price * i.qty; }, 0);
+            var items = (currentCart && currentCart.items) || [];
+            if (!items.length) { return; }
+            var total = currentCart.subtotal_amount || "0.00";
             $("#coName").val(currentUser ? currentUser.full_name : "");
             $("#coPhone").val(currentUser ? (currentUser.phone_no || "") : "");
             $("#bbCheckoutFeedback").removeClass("is-success is-error").text("");
             $("#bbCheckoutSummary").html(
                 "<strong>Order Summary:</strong> " +
-                cart.map(function (i) { return esc(i.qty + "x " + i.name); }).join(", ") +
+                items.map(function (i) { return esc(i.quantity + "x " + i.name); }).join(", ") +
                 "<br><strong>Total Payable: " + formatINR(total) + "</strong>"
             );
             $("#coCashAmount").text(formatINR(total));
-            $("#bbPaySubmitBtn").text("Pay " + formatINR(total) + " (Demo)");
+            $("#bbPaySubmitBtn").text("Place Order & Pay " + formatINR(total));
             $("#coMethod").trigger("change");
             openOverlay("#bbCheckoutOverlay");
         }
@@ -1149,79 +1246,82 @@
             }
         });
 
-        // Checkout & simulated Payment submission (never stores raw card/CVV)
+        // Checkout & Order submission (backed by MySQL POST /api/v1/orders/; never stores raw card/CVV)
         $(document).on("submit", "#bbCheckoutForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbCheckoutFeedback");
-            if (!isDemoEnabled()) {
-                $fb.removeClass("is-success").addClass("is-error").text("Order checkout is disabled in production demo mode.");
+            if (!currentUser) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please sign in to place an order.");
                 return;
             }
-            var name = $.trim($("#coName").val());
-            var phone = $.trim($("#coPhone").val());
-            var tableNo = $("#coTable").val() || "Counter Pickup";
+            var tableVal = $("#coTable").val() || "COUNTER_PICKUP";
+            var isCounter = tableVal === "COUNTER_PICKUP";
             var method = $("#coMethod").val();
-            var cart = getCart();
+            var items = (currentCart && currentCart.items) || [];
 
-            if (!name || !phone || !cart.length) {
-                $fb.removeClass("is-success").addClass("is-error").text("Enter your name and phone number to complete the in-cafe demo order.");
+            if (!items.length) {
+                $fb.removeClass("is-success").addClass("is-error").text("Your cart is empty.");
                 return;
             }
 
+            var apiMethod = "UPI";
             var paymentDetail = method;
             if (method === "UPI") {
+                apiMethod = "UPI";
                 var upiId = $.trim($("#coUpiId").val());
                 if (!upiId || upiId.indexOf("@") < 1) {
-                    $fb.removeClass("is-success").addClass("is-error").text("Enter a valid demo UPI ID containing '@' (for example: name@okaxis).");
+                    $fb.removeClass("is-success").addClass("is-error").text("Enter a valid UPI ID containing '@' (for example: name@okaxis).");
                     return;
                 }
                 paymentDetail = "UPI (" + selectedUpiApp + ": " + upiId + ")";
             } else if (method === "Card") {
+                apiMethod = "CARD";
                 var cardName = $.trim($("#coCardName").val());
                 var cardDigits = $("#coCardNumber").val().replace(/\D/g, "");
                 var expiry = $.trim($("#coCardExpiry").val());
                 var cvv = $("#coCardCvv").val().replace(/\D/g, "");
                 if (!cardName || cardDigits.length < 12 || !/^\d{2}\/\d{2}$/.test(expiry) || cvv.length < 3) {
-                    $fb.removeClass("is-success").addClass("is-error").text("Enter demo cardholder name, 12–16 digit card number, expiry (MM/YY), and 3–4 digit CVV.");
+                    $fb.removeClass("is-success").addClass("is-error").text("Enter cardholder name, 12–16 digit card number, expiry (MM/YY), and 3–4 digit CVV.");
                     return;
                 }
                 paymentDetail = "Card (\u2022\u2022\u2022\u2022 " + cardDigits.slice(-4) + ")";
             } else if (method === "Net Banking") {
+                apiMethod = "NET_BANKING";
                 var bank = $("#coBank").val();
                 if (!bank) {
-                    $fb.removeClass("is-success").addClass("is-error").text("Select a bank to continue with the demo Net Banking payment.");
+                    $fb.removeClass("is-success").addClass("is-error").text("Select a bank to continue.");
                     return;
                 }
                 paymentDetail = "Net Banking (" + bank + ")";
             } else {
+                apiMethod = "CASH";
                 var changeFor = $("#coCashChange").val() || "Exact Amount";
                 paymentDetail = "Cash at Counter (" + changeFor + ")";
             }
 
-            var total = cart.reduce(function (s, i) { return s + i.price * i.qty; }, 0);
-            var orders = readStore(KEYS.orders, []);
-            var orderId = genId("ORD");
-            orders.push({
-                order_id: orderId,
-                customer_name: name,
-                table_no: tableNo,
-                items: cart.map(function (i) { return { name: i.name, qty: i.qty, price: i.price }; }),
-                total_amount: total,
-                payment_method: paymentDetail,
-                payment_status: method === "Cash at Counter" ? "Pay at Counter" : "Paid (Demo)",
-                order_date: todayISO(),
-                order_status: "Preparing"
-            });
-            writeStore(KEYS.orders, orders);
-            saveCart([]);
+            var payload = {
+                service_type: isCounter ? "COUNTER_PICKUP" : "DINE_IN",
+                table_id: isCounter ? null : Number(tableVal),
+                payment_method: apiMethod,
+                masked_details: paymentDetail
+            };
 
-            $fb.removeClass("is-error").addClass("is-success").html(
-                "<strong>In-cafe order placed (" + esc(orderId) + ").</strong> " + esc(tableNo) + " &middot; Total " + formatINR(total) +
-                " via " + esc(paymentDetail) + ". Track it inside Account &gt; Orders."
-            );
-            $("#coCardNumber, #coCardExpiry, #coCardCvv").val("");
-            showToast("Order " + orderId + " confirmed in demo mode.");
-            renderAdminPortal();
+            apiRequest("POST", "/api/v1/orders/", payload)
+                .then(function (order) {
+                    currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
+                    updateCartBadge();
+                    fetchCustomerOrders();
+                    $fb.removeClass("is-error").addClass("is-success").html(
+                        "<strong>Order placed (" + esc(order.order_number) + ").</strong> " +
+                        esc(order.table_label || "Counter Pickup") + " &middot; Total " + formatINR(order.total_amount) +
+                        " via " + esc(paymentDetail) + ". Track it inside Account &gt; Orders."
+                    );
+                    $("#coCardNumber, #coCardExpiry, #coCardCvv").val("");
+                    showToast("Order " + order.order_number + " placed.");
+                })
+                .catch(function (err) {
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                });
         });
 
         // Account modal tabs & forms
@@ -1607,35 +1707,24 @@
         });
 
         $(document).on("change", "[data-order-select]", function () {
-            if (!isDemoEnabled()) {
-                showToast("Demo order updates are disabled in production mode.");
-                return;
-            }
             var id = $(this).attr("data-order-select");
-            var status = $(this).val();
-            var orders = readStore(KEYS.orders, []);
-            orders.forEach(function (o) {
-                if (o.order_id === id) { o.order_status = status; }
-            });
-            writeStore(KEYS.orders, orders);
-            renderAdminPortal();
-            showToast("Order " + id + " set to " + status + ".");
+            var nextStatus = $(this).val();
+            apiRequest("PATCH", "/api/v1/admin/orders/" + id + "/", { order_status: nextStatus })
+                .then(function (ord) {
+                    loadAdminOrdersPortal();
+                    showToast("Order " + ord.order_number + " set to " + ord.order_status + ".");
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
-        $(document).on("click", "[data-order-id]", function () {
-            if (!isDemoEnabled()) {
-                showToast("Demo order updates are disabled in production mode.");
-                return;
-            }
-            var id = $(this).attr("data-order-id");
-            var status = $(this).attr("data-order-status");
-            var orders = readStore(KEYS.orders, []);
-            orders.forEach(function (o) {
-                if (o.order_id === id) { o.order_status = status; }
-            });
-            writeStore(KEYS.orders, orders);
-            renderAdminPortal();
-            showToast("Order " + id + " set to " + status + ".");
+        $(document).on("click", "[data-confirm-payment-id]", function () {
+            var id = $(this).attr("data-confirm-payment-id");
+            apiRequest("PATCH", "/api/v1/admin/payments/" + id + "/", { payment_status: "PAID" })
+                .then(function (p) {
+                    loadAdminPaymentsPortal();
+                    showToast("Payment for " + p.order_number + " confirmed Paid.");
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
         $(document).on("click", "[data-booking-id]", function () {

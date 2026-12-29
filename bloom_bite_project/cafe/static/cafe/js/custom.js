@@ -306,58 +306,25 @@
             '        </select>' +
             '      </div>' +
 
-            /* Dynamic Payment Gateway Fields (UI Demo Only) */
+            /* Razorpay Test Mode & Cash Payment Info Panels */
             '      <div class="payment_method_panel is-active" id="payPanelUPI">' +
-            '        <label class="d-block font-weight-bold mb-1" style="font-size:13px;">Choose UPI App</label>' +
-            '        <div class="upi_app_chips" role="group" aria-label="Select UPI App">' +
-            '          <button type="button" class="upi_chip is-active" data-upi-app="Google Pay">Google Pay</button>' +
-            '          <button type="button" class="upi_chip" data-upi-app="PhonePe">PhonePe</button>' +
-            '          <button type="button" class="upi_chip" data-upi-app="Paytm">Paytm</button>' +
-            '          <button type="button" class="upi_chip" data-upi-app="BHIM">BHIM</button>' +
-            '        </div>' +
-            '        <div class="form-group mb-2">' +
-            '          <label for="coUpiId">UPI ID</label>' +
-            '          <input id="coUpiId" type="text" class="form-control" placeholder="e.g. name@okaxis" autocomplete="off">' +
-            '        </div>' +
             '        <div class="upi_qr_box">' +
-            '          <i class="fa fa-qrcode" aria-hidden="true"></i>' +
-            '          <div><strong>In-Cafe Demo QR</strong><br>Use any sample UPI ID above (no real charge).</div>' +
+            '          <i class="fa fa-bolt" aria-hidden="true"></i>' +
+            '          <div><strong>Razorpay UPI (Test Mode)</strong><br>Scan QR or enter a test UPI ID inside the secure Razorpay Checkout popup. No real money is charged.</div>' +
             '        </div>' +
             '      </div>' +
 
             '      <div class="payment_method_panel" id="payPanelCard">' +
-            '        <div class="form-group mb-2">' +
-            '          <label for="coCardName">Cardholder Name</label>' +
-            '          <input id="coCardName" type="text" class="form-control" placeholder="Name on card" autocomplete="off">' +
-            '        </div>' +
-            '        <div class="form-group mb-2">' +
-            '          <label for="coCardNumber">Card Number (Demo)</label>' +
-            '          <input id="coCardNumber" type="text" class="form-control" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000" autocomplete="off">' +
-            '        </div>' +
-            '        <div class="row">' +
-            '          <div class="col-6 form-group mb-0">' +
-            '            <label for="coCardExpiry">Expiry (MM/YY)</label>' +
-            '            <input id="coCardExpiry" type="text" class="form-control" inputmode="numeric" maxlength="5" placeholder="08/29" autocomplete="off">' +
-            '          </div>' +
-            '          <div class="col-6 form-group mb-0">' +
-            '            <label for="coCardCvv">CVV</label>' +
-            '            <input id="coCardCvv" type="password" class="form-control" inputmode="numeric" maxlength="4" placeholder="123" autocomplete="off">' +
-            '          </div>' +
+            '        <div class="upi_qr_box">' +
+            '          <i class="fa fa-credit-card" aria-hidden="true"></i>' +
+            '          <div><strong>Razorpay Card Checkout (Test Mode)</strong><br>Enter Razorpay test card details inside the secure Razorpay popup. Card numbers are never handled or stored by the cafe server.</div>' +
             '        </div>' +
             '      </div>' +
 
             '      <div class="payment_method_panel" id="payPanelNetBanking">' +
-            '        <div class="form-group mb-0">' +
-            '          <label for="coBank">Select Bank</label>' +
-            '          <select id="coBank" class="form-control">' +
-            '            <option value="">Choose your bank</option>' +
-            '            <option value="State Bank of India">State Bank of India</option>' +
-            '            <option value="HDFC Bank">HDFC Bank</option>' +
-            '            <option value="ICICI Bank">ICICI Bank</option>' +
-            '            <option value="Axis Bank">Axis Bank</option>' +
-            '            <option value="Kotak Mahindra Bank">Kotak Mahindra Bank</option>' +
-            '            <option value="Bank of Baroda">Bank of Baroda</option>' +
-            '          </select>' +
+            '        <div class="upi_qr_box">' +
+            '          <i class="fa fa-university" aria-hidden="true"></i>' +
+            '          <div><strong>Razorpay Net Banking (Test Mode)</strong><br>Select your test bank inside the secure Razorpay Checkout popup to simulate an instant transfer.</div>' +
             '        </div>' +
             '      </div>' +
 
@@ -373,8 +340,8 @@
             '        </div>' +
             '      </div>' +
 
-            '      <button type="submit" class="bb_btn_primary w-100" id="bbPaySubmitBtn">Confirm Demo Order</button>' +
-            '      <p class="mt-2 mb-0 text-muted" style="font-size:12.5px;">Demo only: do not enter real card, UPI, or banking details. No charge is made and card numbers/CVV are never saved.</p>' +
+            '      <button type="submit" class="bb_btn_primary w-100" id="bbPaySubmitBtn">Pay with Razorpay</button>' +
+            '      <p class="mt-2 mb-0 text-muted" style="font-size:12.5px;">Razorpay Test Mode active for online payments. Cash orders remain pending until confirmed at the counter.</p>' +
             '      <div id="bbCheckoutFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
             '    </form>' +
             '  </div>' +
@@ -481,11 +448,11 @@
         var tabsHtml = '' +
             '<div class="bb_tabs">' +
             (currentUser
-                ? '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "profile" ? "active" : "") + '" data-acc-tab="profile">Profile</button>'
-                : '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "login" ? "active" : "") + '" data-acc-tab="login">Login</button>' +
-                  '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "register" ? "active" : "") + '" data-acc-tab="register">Register</button>') +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders">Orders (' + customerOrders.length + ')</button>' +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings">Bookings (Demo: ' + bookings.length + ')</button>' +
+                ? '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "profile" ? "active" : "") + '" data-acc-tab="profile"><i class="fa fa-user" aria-hidden="true"></i> Profile</button>'
+                : '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "login" ? "active" : "") + '" data-acc-tab="login"><i class="fa fa-sign-in" aria-hidden="true"></i> Login</button>' +
+                  '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "register" ? "active" : "") + '" data-acc-tab="register"><i class="fa fa-user-plus" aria-hidden="true"></i> Register</button>') +
+            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> Orders (' + customerOrders.length + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> Bookings (Demo: ' + bookings.length + ')</button>' +
             '</div>';
 
         var content = "";
@@ -503,32 +470,46 @@
                 '  <div class="form-group"><label for="regName">Full Name</label><input id="regName" type="text" class="form-control" required placeholder="Full name"></div>' +
                 '  <div class="form-group"><label for="regEmail">Email</label><input id="regEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
                 '  <div class="form-group"><label for="regPhone">Phone Number</label><input id="regPhone" type="tel" class="form-control" required placeholder="9876543210"></div>' +
-                '  <div class="form-group"><label for="regAddr">Address</label><input id="regAddr" type="text" class="form-control" placeholder="Maninagar, Ahmedabad"></div>' +
+                '  <div class="form-group"><label for="regAddr">City / Area <small class="text-muted">(Optional — Dine-in only)</small></label><input id="regAddr" type="text" class="form-control" placeholder="e.g. Ahmedabad"></div>' +
                 '  <div class="form-group"><label for="regPass">Password</label><input id="regPass" type="password" class="form-control" required autocomplete="new-password" placeholder="At least 8 characters"></div>' +
                 '  <button type="submit" class="bb_btn_primary w-100">Create Account</button>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (currentUser && activeAccountTab === "profile") {
+            var initials = (currentUser.full_name || currentUser.email || "U").trim().charAt(0).toUpperCase();
             content = '' +
+                '<div class="bb_profile_hero">' +
+                '  <div class="bb_profile_hero_left">' +
+                '    <div class="bb_avatar_circle" aria-hidden="true">' + esc(initials) + '</div>' +
+                '    <div class="bb_profile_meta">' +
+                '      <div class="bb_profile_name">' + esc(currentUser.full_name || "Guest") + '</div>' +
+                '      <div class="bb_profile_sub"><span>' + esc(currentUser.email) + '</span><span class="bb_code_pill">' + esc(currentUser.customer_code) + '</span><span class="bb_code_pill">In-Cafe Dine-In</span></div>' +
+                '    </div>' +
+                '  </div>' +
+                '  <button type="button" class="bb_btn_secondary btn-sm" id="bbLogoutBtn">Sign Out</button>' +
+                '</div>' +
                 '<form id="bbProfileForm" class="bb_record_card" novalidate>' +
-                '  <p class="mb-2"><strong>Customer ID:</strong> ' + esc(currentUser.customer_code) + ' &middot; <strong>Email:</strong> ' + esc(currentUser.email) + '</p>' +
+                '  <strong class="d-block mb-2">Dine-In Member Details</strong>' +
                 '  <div class="form-group mb-2"><label for="profName">Full Name</label><input id="profName" type="text" class="form-control" required value="' + esc(currentUser.full_name) + '"></div>' +
-                '  <div class="form-group mb-2"><label for="profPhone">Phone Number</label><input id="profPhone" type="tel" class="form-control" required value="' + esc(currentUser.phone_no || "") + '"></div>' +
-                '  <div class="form-group mb-2"><label for="profAddr">Address</label><input id="profAddr" type="text" class="form-control" value="' + esc(currentUser.address || "") + '"></div>' +
+                '  <div class="row">' +
+                '    <div class="col-sm-6 form-group mb-2"><label for="profPhone">Phone Number (for table &amp; counter updates)</label><input id="profPhone" type="tel" class="form-control" required value="' + esc(currentUser.phone_no || "") + '"></div>' +
+                '    <div class="col-sm-6 form-group mb-2"><label for="profAddr">City / Area <small class="text-muted">(Optional)</small></label><input id="profAddr" type="text" class="form-control" value="' + esc(currentUser.address || "") + '"></div>' +
+                '  </div>' +
                 '  <button type="submit" class="bb_btn_primary">Save Profile</button>' +
                 '  <div id="bbProfileFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>' +
-                '<form id="bbPasswordForm" class="bb_record_card" novalidate>' +
+                '<form id="bbPasswordForm" class="bb_record_card mb-0" novalidate>' +
                 '  <strong class="d-block mb-2">Change Password</strong>' +
-                '  <div class="form-group mb-2"><label for="pwCurrent">Current Password</label><input id="pwCurrent" type="password" class="form-control" required autocomplete="current-password"></div>' +
-                '  <div class="form-group mb-2"><label for="pwNew">New Password</label><input id="pwNew" type="password" class="form-control" required autocomplete="new-password" placeholder="At least 8 characters"></div>' +
+                '  <div class="row">' +
+                '    <div class="col-sm-6 form-group mb-2"><label for="pwCurrent">Current Password</label><input id="pwCurrent" type="password" class="form-control" required autocomplete="current-password"></div>' +
+                '    <div class="col-sm-6 form-group mb-2"><label for="pwNew">New Password</label><input id="pwNew" type="password" class="form-control" required autocomplete="new-password" placeholder="At least 8 chars"></div>' +
+                '  </div>' +
                 '  <button type="submit" class="bb_btn_primary">Update Password</button>' +
                 '  <div id="bbPasswordFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
-                '</form>' +
-                '<button type="button" class="bb_btn_secondary" id="bbLogoutBtn">Sign Out</button>';
+                '</form>';
         } else if (activeAccountTab === "orders") {
             if (!currentUser) {
-                content = '<p class="text-muted">Sign in to view your in-cafe order history.</p>';
+                content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your in-cafe order history and Razorpay receipts.</div>';
             } else {
                 content = customerOrders.length
                     ? customerOrders.map(function (ord) {
@@ -536,20 +517,31 @@
                         var pay = (ord.payments && ord.payments[0]) || {};
                         var serviceTxt = ord.table_label || "Counter Pickup";
                         var dateTxt = ord.created_at ? ord.created_at.slice(0, 10) : "";
+                        var payStatus = pay.payment_status || "PENDING";
+                        var canRetryPay = pay.payment_method && pay.payment_method !== "CASH" &&
+                            (payStatus === "PENDING" || payStatus === "FAILED") &&
+                            ord.order_status !== "CANCELLED";
+                        var txnHtml = pay.transaction_ref ? '<div class="text-muted mt-1" style="font-size:12px;">Txn Ref: <code>' + esc(pay.transaction_ref) + '</code></div>' : '';
+                        var retryHtml = canRetryPay
+                            ? '<button type="button" class="bb_btn_primary btn-sm" data-retry-pay-order="' + esc(ord.id) + '" data-order-number="' + esc(ord.order_number) + '" data-order-total="' + esc(ord.total_amount) + '">Pay with Razorpay</button>'
+                            : '';
                         return '' +
                             '<div class="bb_record_card">' +
                             '  <div class="d-flex justify-content-between align-items-center mb-1">' +
-                            '    <strong>' + esc(ord.order_number) + '</strong>' +
+                            '    <div><strong>' + esc(ord.order_number) + '</strong> <span class="text-muted" style="font-size:12.5px;">&middot; ' + esc(serviceTxt) + ' &middot; ' + esc(dateTxt) + '</span></div>' +
                             '    <span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span>' +
                             '  </div>' +
-                            '  <p class="mb-1">' + esc(summary) + '</p>' +
-                            '  <p class="mb-0 text-muted">' + formatINR(ord.total_amount) + ' via ' + esc(pay.payment_method || "-") + ' (' + esc(pay.payment_status || "") + ') &middot; ' + esc(serviceTxt) + ' &middot; ' + esc(dateTxt) + '</p>' +
+                            '  <div class="bb_order_items">' + esc(summary || "In-cafe order") + '</div>' +
+                            '  <div class="bb_order_footer">' +
+                            '    <div><strong>' + formatINR(ord.total_amount) + '</strong> <span class="text-muted" style="font-size:13px;">via ' + esc(pay.payment_method || "-") + '</span> <span class="status_badge ' + statusClass(payStatus) + '">' + esc(payStatus) + '</span>' + txnHtml + '</div>' +
+                            retryHtml +
+                            '  </div>' +
                             '</div>';
                     }).join("")
-                    : '<p class="text-muted">No orders yet. Add menu items to your cart and place an in-cafe order.</p>';
+                    : '<div class="bb_record_card text-center text-muted mb-0">No orders yet. Add menu items to your cart and place an in-cafe order.</div>';
             }
         } else {
-            content = '<p class="text-muted mb-2" style="font-size:12.5px;">UI Demo only: booking history API will be connected in a later phase.</p>' + (bookings.length
+            content = '<div class="bb_demo_banner"><i class="fa fa-info-circle" aria-hidden="true"></i><span>UI Demo only: live booking history API will be connected in Phase 9.</span></div>' + (bookings.length
                 ? bookings.slice().reverse().map(function (b) {
                     return '' +
                         '<div class="bb_record_card">' +
@@ -557,11 +549,11 @@
                         '    <strong>' + esc(b.booking_id) + ' — ' + esc(b.event_type) + '</strong>' +
                         '    <span class="status_badge ' + statusClass(b.booking_status) + '">' + esc(b.booking_status) + '</span>' +
                         '  </div>' +
-                        '  <p class="mb-1">' + esc(b.event_date) + ' at ' + esc(b.event_time) + ' &middot; ' + esc(b.no_of_guests) + '</p>' +
-                        '  <p class="mb-0 text-muted">Package: ' + esc(b.package_name || "Standard") + '</p>' +
+                        '  <p class="mb-1 text-muted" style="font-size:13px;"><i class="fa fa-clock-o" aria-hidden="true"></i> ' + esc(b.event_date) + ' at ' + esc(b.event_time) + ' &middot; ' + esc(b.no_of_guests) + '</p>' +
+                        '  <p class="mb-0" style="font-size:13.5px;">Package: <strong>' + esc(b.package_name || "Standard") + '</strong></p>' +
                         '</div>';
                 }).join("")
-                : '<p class="text-muted">No demo reservations yet.</p>');
+                : '<div class="bb_record_card text-center text-muted mb-0">No demo reservations yet.</div>');
         }
 
         $body.html(tabsHtml + content);
@@ -1216,12 +1208,16 @@
             $(".payment_method_panel").removeClass("is-active");
             if (method === "UPI") {
                 $("#payPanelUPI").addClass("is-active");
+                $("#bbPaySubmitBtn").text("Pay with Razorpay");
             } else if (method === "Card") {
                 $("#payPanelCard").addClass("is-active");
+                $("#bbPaySubmitBtn").text("Pay with Razorpay");
             } else if (method === "Net Banking") {
                 $("#payPanelNetBanking").addClass("is-active");
+                $("#bbPaySubmitBtn").text("Pay with Razorpay");
             } else {
                 $("#payPanelCash").addClass("is-active");
+                $("#bbPaySubmitBtn").text("Place Cash Order");
             }
         });
 
@@ -1246,10 +1242,134 @@
             }
         });
 
-        // Checkout & Order submission (backed by MySQL POST /api/v1/orders/; never stores raw card/CVV)
+        function launchRazorpayCheckout(orderId, orderNumber, totalAmount, $fb, onAfterUpdate) {
+            return apiRequest("POST", "/api/v1/payments/razorpay/initiate/", { order_id: orderId })
+                .then(function (initData) {
+                    if (typeof window.Razorpay !== "function") {
+                        if ($fb && $fb.length) {
+                            $fb.removeClass("is-success").addClass("is-error").text(
+                                "Razorpay Checkout script failed to load. You can retry payment from Account > Orders."
+                            );
+                        }
+                        showToast("Razorpay Checkout script failed to load.");
+                        return;
+                    }
+
+                    var paymentHandled = false;
+                    var rzpOptions = {
+                        key: initData.key_id,
+                        amount: initData.amount_paise,
+                        currency: initData.currency || "INR",
+                        name: "Bloom & Bite Cafe",
+                        description: "Order " + initData.order_number + " (Test Mode)",
+                        order_id: initData.razorpay_order_id,
+                        prefill: initData.prefill || {},
+                        theme: { color: "#ffbe33" },
+                        handler: function (rzpResp) {
+                            paymentHandled = true;
+                            if ($fb && $fb.length) {
+                                $fb.removeClass("is-error").addClass("is-success").text("Verifying Razorpay payment signature...");
+                            }
+                            apiRequest("POST", "/api/v1/payments/razorpay/verify/", {
+                                order_id: orderId,
+                                razorpay_order_id: rzpResp.razorpay_order_id,
+                                razorpay_payment_id: rzpResp.razorpay_payment_id,
+                                razorpay_signature: rzpResp.razorpay_signature
+                            })
+                                .then(function (verifyResp) {
+                                    fetchCustomerOrders().then(function () {
+                                        if (typeof onAfterUpdate === "function") { onAfterUpdate(); }
+                                    });
+                                    if ($fb && $fb.length) {
+                                        $fb.removeClass("is-error").addClass("is-success").html(
+                                            "<strong>Payment Verified (" + esc(orderNumber) + ").</strong> " +
+                                            "Txn Ref: " + esc(verifyResp.transaction_ref) + " &middot; Total " + formatINR(totalAmount) +
+                                            ". Track it inside Account &gt; Orders."
+                                        );
+                                    }
+                                    showToast("Payment verified for " + orderNumber + ".");
+                                })
+                                .catch(function (verErr) {
+                                    fetchCustomerOrders().then(function () {
+                                        if (typeof onAfterUpdate === "function") { onAfterUpdate(); }
+                                    });
+                                    if ($fb && $fb.length) {
+                                        $fb.removeClass("is-success").addClass("is-error").text(
+                                            verErr.message || "Payment signature verification failed."
+                                        );
+                                    }
+                                    showToast(verErr.message || "Payment verification failed.");
+                                });
+                        },
+                        modal: {
+                            ondismiss: function () {
+                                if (paymentHandled) {
+                                    return;
+                                }
+                                apiRequest("POST", "/api/v1/payments/razorpay/failure/", {
+                                    order_id: orderId,
+                                    razorpay_order_id: initData.razorpay_order_id,
+                                    reason: "Payment cancelled by customer"
+                                }).finally(function () {
+                                    fetchCustomerOrders().then(function () {
+                                        if (typeof onAfterUpdate === "function") { onAfterUpdate(); }
+                                    });
+                                    if ($fb && $fb.length) {
+                                        $fb.removeClass("is-success").addClass("is-error").text(
+                                            "Payment cancelled for order " + orderNumber + ". You can retry from Account > Orders."
+                                        );
+                                    }
+                                    showToast("Payment cancelled for " + orderNumber + ".");
+                                });
+                            }
+                        }
+                    };
+
+                    var rzp = new window.Razorpay(rzpOptions);
+                    rzp.on("payment.failed", function (resp) {
+                        paymentHandled = true;
+                        var reason = (resp && resp.error && resp.error.description) || "Payment failed";
+                        apiRequest("POST", "/api/v1/payments/razorpay/failure/", {
+                            order_id: orderId,
+                            razorpay_order_id: initData.razorpay_order_id,
+                            reason: reason
+                        }).finally(function () {
+                            fetchCustomerOrders().then(function () {
+                                if (typeof onAfterUpdate === "function") { onAfterUpdate(); }
+                            });
+                            if ($fb && $fb.length) {
+                                $fb.removeClass("is-success").addClass("is-error").text(
+                                    "Razorpay payment failed for " + orderNumber + ": " + reason
+                                );
+                            }
+                            showToast("Payment failed for " + orderNumber + ".");
+                        });
+                    });
+                    rzp.open();
+                });
+        }
+
+        $(document).on("click", "[data-retry-pay-order]", function () {
+            var $btn = $(this);
+            var orderId = Number($btn.attr("data-retry-pay-order"));
+            var orderNum = $btn.attr("data-order-number") || ("#" + orderId);
+            var totalAmt = $btn.attr("data-order-total") || "0";
+            $btn.prop("disabled", true).text("Opening Razorpay...");
+            launchRazorpayCheckout(orderId, orderNum, totalAmt, null, function () {
+                if ($("#bbAccountOverlay").hasClass("is-open")) {
+                    renderAccountModal();
+                }
+            }).catch(function (err) {
+                $btn.prop("disabled", false).text("Pay with Razorpay");
+                showToast((err && err.message) || "Unable to open Razorpay Checkout.");
+            });
+        });
+
+        // Checkout & Order submission (backed by MySQL POST /api/v1/orders/ + Razorpay Test Mode)
         $(document).on("submit", "#bbCheckoutForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbCheckoutFeedback");
+            var $submitBtn = $("#bbPaySubmitBtn");
             if (!currentUser) {
                 $fb.removeClass("is-success").addClass("is-error").text("Please sign in to place an order.");
                 return;
@@ -1265,34 +1385,16 @@
             }
 
             var apiMethod = "UPI";
-            var paymentDetail = method;
+            var paymentDetail = "UPI (Razorpay Test Mode)";
             if (method === "UPI") {
                 apiMethod = "UPI";
-                var upiId = $.trim($("#coUpiId").val());
-                if (!upiId || upiId.indexOf("@") < 1) {
-                    $fb.removeClass("is-success").addClass("is-error").text("Enter a valid UPI ID containing '@' (for example: name@okaxis).");
-                    return;
-                }
-                paymentDetail = "UPI (" + selectedUpiApp + ": " + upiId + ")";
+                paymentDetail = "UPI (Razorpay Test Mode)";
             } else if (method === "Card") {
                 apiMethod = "CARD";
-                var cardName = $.trim($("#coCardName").val());
-                var cardDigits = $("#coCardNumber").val().replace(/\D/g, "");
-                var expiry = $.trim($("#coCardExpiry").val());
-                var cvv = $("#coCardCvv").val().replace(/\D/g, "");
-                if (!cardName || cardDigits.length < 12 || !/^\d{2}\/\d{2}$/.test(expiry) || cvv.length < 3) {
-                    $fb.removeClass("is-success").addClass("is-error").text("Enter cardholder name, 12–16 digit card number, expiry (MM/YY), and 3–4 digit CVV.");
-                    return;
-                }
-                paymentDetail = "Card (\u2022\u2022\u2022\u2022 " + cardDigits.slice(-4) + ")";
+                paymentDetail = "Card (Razorpay Test Mode)";
             } else if (method === "Net Banking") {
                 apiMethod = "NET_BANKING";
-                var bank = $("#coBank").val();
-                if (!bank) {
-                    $fb.removeClass("is-success").addClass("is-error").text("Select a bank to continue.");
-                    return;
-                }
-                paymentDetail = "Net Banking (" + bank + ")";
+                paymentDetail = "Net Banking (Razorpay Test Mode)";
             } else {
                 apiMethod = "CASH";
                 var changeFor = $("#coCashChange").val() || "Exact Amount";
@@ -1306,21 +1408,35 @@
                 masked_details: paymentDetail
             };
 
+            $submitBtn.prop("disabled", true).text(apiMethod === "CASH" ? "Placing Order..." : "Opening Razorpay...");
+
             apiRequest("POST", "/api/v1/orders/", payload)
                 .then(function (order) {
                     currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
                     updateCartBadge();
                     fetchCustomerOrders();
-                    $fb.removeClass("is-error").addClass("is-success").html(
-                        "<strong>Order placed (" + esc(order.order_number) + ").</strong> " +
-                        esc(order.table_label || "Counter Pickup") + " &middot; Total " + formatINR(order.total_amount) +
-                        " via " + esc(paymentDetail) + ". Track it inside Account &gt; Orders."
+
+                    if (apiMethod === "CASH") {
+                        $fb.removeClass("is-error").addClass("is-success").html(
+                            "<strong>Order placed (" + esc(order.order_number) + ").</strong> " +
+                            esc(order.table_label || "Counter Pickup") + " &middot; Total " + formatINR(order.total_amount) +
+                            " via Cash at Counter (Pending counter confirmation). Track it inside Account &gt; Orders."
+                        );
+                        showToast("Order " + order.order_number + " placed (pending cash confirmation).");
+                        return;
+                    }
+
+                    $fb.removeClass("is-error").addClass("is-success").text(
+                        "Order " + order.order_number + " created. Opening Razorpay Test Mode checkout..."
                     );
-                    $("#coCardNumber, #coCardExpiry, #coCardCvv").val("");
-                    showToast("Order " + order.order_number + " placed.");
+
+                    return launchRazorpayCheckout(order.id, order.order_number, order.total_amount, $fb);
                 })
                 .catch(function (err) {
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                })
+                .finally(function () {
+                    $submitBtn.prop("disabled", false).text(apiMethod === "CASH" ? "Place Cash Order" : "Pay with Razorpay");
                 });
         });
 

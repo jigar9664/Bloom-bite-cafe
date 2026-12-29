@@ -246,3 +246,20 @@ class AdminOrderStatusSerializer(serializers.Serializer):
 
 class AdminPaymentStatusSerializer(serializers.Serializer):
     payment_status = serializers.ChoiceField(choices=Payment.Status.choices)
+
+
+class RazorpayInitiateSerializer(serializers.Serializer):
+    order_id = serializers.IntegerField(min_value=1)
+
+
+class RazorpayVerifySerializer(serializers.Serializer):
+    order_id = serializers.IntegerField(min_value=1)
+    razorpay_order_id = serializers.CharField(max_length=120)
+    razorpay_payment_id = serializers.CharField(max_length=120)
+    razorpay_signature = serializers.CharField(max_length=256)
+
+
+class RazorpayFailureSerializer(serializers.Serializer):
+    order_id = serializers.IntegerField(min_value=1)
+    razorpay_order_id = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default="Payment failed or cancelled")

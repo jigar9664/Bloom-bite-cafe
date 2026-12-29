@@ -219,8 +219,8 @@ class CustomerOrderListCreateView(APIView):
                 order=order,
                 customer=customer,
                 payment_method=method,
-                payment_status=Payment.Status.PENDING if is_cash else Payment.Status.PAID,
-                transaction_ref=None if is_cash else f"TXN-{uuid.uuid4().hex[:10].upper()}",
+                payment_status=Payment.Status.PENDING,
+                transaction_ref=None,
                 amount=total,
                 masked_details=(data.get("masked_details") or method).strip()[:100],
             )

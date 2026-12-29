@@ -30,6 +30,11 @@ from .order_views import (
     CustomerOrderListCreateView,
     PublicCafeTableListView,
 )
+from .payment_views import (
+    RazorpayFailureView,
+    RazorpayInitiateView,
+    RazorpayVerifyView,
+)
 from .views import HealthCheckView
 
 app_name = "api_v1"
@@ -64,4 +69,8 @@ urlpatterns = [
     path("admin/orders/<int:pk>/", AdminOrderDetailView.as_view(), name="admin_order_detail"),
     path("admin/payments/", AdminPaymentListView.as_view(), name="admin_payments"),
     path("admin/payments/<int:pk>/", AdminPaymentDetailView.as_view(), name="admin_payment_detail"),
+    # Razorpay Test Mode Payments
+    path("payments/razorpay/initiate/", RazorpayInitiateView.as_view(), name="razorpay_initiate"),
+    path("payments/razorpay/verify/", RazorpayVerifyView.as_view(), name="razorpay_verify"),
+    path("payments/razorpay/failure/", RazorpayFailureView.as_view(), name="razorpay_failure"),
 ]

@@ -1277,6 +1277,11 @@ class RazorpayPaymentTests(TransactionTestCase):
             patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
             patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
             patch("razorpay.resources.Order.create", return_value={"id": "order_rzp_test_001"}) as mock_create,
+            patch(
+                "razorpay.resources.Order.fetch",
+                return_value={"id": "order_rzp_test_001", "status": "created", "amount": 44000, "currency": "INR"},
+            ),
+            patch("razorpay.resources.Order.payments", return_value={"items": []}),
         ):
             init_resp = self.client_a.post(
                 reverse("api_v1:razorpay_initiate"),
@@ -1291,6 +1296,17 @@ class RazorpayPaymentTests(TransactionTestCase):
             self.assertEqual(init_json["amount_paise"], 44000)
             self.assertEqual(init_json["currency"], "INR")
             self.assertNotIn("unit_secret_12345", str(init_json))
+            mock_create.assert_called_once()
+
+            # Idempotent second initiation reuses existing payable Razorpay order
+            init_resp_2 = self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": order_id},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(init_resp_2.status_code, 200)
+            self.assertEqual(init_resp_2.json()["razorpay_order_id"], "order_rzp_test_001")
             mock_create.assert_called_once()
 
             # Tampered signature must fail with 400 and mark FAILED
@@ -1308,27 +1324,91 @@ class RazorpayPaymentTests(TransactionTestCase):
             self.assertEqual(bad_sig_resp.status_code, 400)
             self.assertEqual(Payment.objects.get(order_id=order_id).payment_status, Payment.Status.FAILED)
 
-            # Valid HMAC-SHA256 signature must verify and mark PAID
+            # Valid signature but uncaptured / wrong-amount gateway payment must fail with 400
             msg = b"order_rzp_test_001|pay_rzp_ok_001"
             valid_sig = hmac.new(b"unit_secret_12345", msg, hashlib.sha256).hexdigest()
-            ok_resp = self.client_a.post(
-                reverse("api_v1:razorpay_verify"),
-                data={
-                    "order_id": order_id,
-                    "razorpay_order_id": "order_rzp_test_001",
-                    "razorpay_payment_id": "pay_rzp_ok_001",
-                    "razorpay_signature": valid_sig,
+            with patch(
+                "razorpay.resources.Payment.fetch",
+                return_value={
+                    "id": "pay_rzp_ok_001",
+                    "order_id": "order_rzp_test_001",
+                    "status": "authorized",
+                    "amount": 44000,
+                    "currency": "INR",
                 },
-                content_type="application/json",
-                HTTP_X_CSRFTOKEN=csrf_a,
-            )
-            self.assertEqual(ok_resp.status_code, 200)
-            payment = Payment.objects.get(order_id=order_id)
-            self.assertEqual(payment.payment_status, Payment.Status.PAID)
-            self.assertEqual(payment.transaction_ref, "pay_rzp_ok_001")
-            self.assertEqual(payment.paid_order_id, order_id)
+            ):
+                uncaptured_resp = self.client_a.post(
+                    reverse("api_v1:razorpay_verify"),
+                    data={
+                        "order_id": order_id,
+                        "razorpay_order_id": "order_rzp_test_001",
+                        "razorpay_payment_id": "pay_rzp_ok_001",
+                        "razorpay_signature": valid_sig,
+                    },
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_a,
+                )
+                self.assertEqual(uncaptured_resp.status_code, 400)
+                self.assertEqual(Payment.objects.get(order_id=order_id).payment_status, Payment.Status.FAILED)
 
-            # Duplicate payment initiation or verification blocked with 409
+            # Network failure during payment.fetch returns 502 without overwriting state
+            with patch("razorpay.resources.Payment.fetch", side_effect=RuntimeError("timeout")):
+                net_resp = self.client_a.post(
+                    reverse("api_v1:razorpay_verify"),
+                    data={
+                        "order_id": order_id,
+                        "razorpay_order_id": "order_rzp_test_001",
+                        "razorpay_payment_id": "pay_rzp_ok_001",
+                        "razorpay_signature": valid_sig,
+                    },
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_a,
+                )
+                self.assertEqual(net_resp.status_code, 502)
+
+            # Valid signature + captured + exact INR amount verifies and marks PAID
+            with patch(
+                "razorpay.resources.Payment.fetch",
+                return_value={
+                    "id": "pay_rzp_ok_001",
+                    "order_id": "order_rzp_test_001",
+                    "status": "captured",
+                    "amount": 44000,
+                    "currency": "INR",
+                },
+            ):
+                ok_resp = self.client_a.post(
+                    reverse("api_v1:razorpay_verify"),
+                    data={
+                        "order_id": order_id,
+                        "razorpay_order_id": "order_rzp_test_001",
+                        "razorpay_payment_id": "pay_rzp_ok_001",
+                        "razorpay_signature": valid_sig,
+                    },
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_a,
+                )
+                self.assertEqual(ok_resp.status_code, 200)
+                payment = Payment.objects.get(order_id=order_id)
+                self.assertEqual(payment.payment_status, Payment.Status.PAID)
+                self.assertEqual(payment.transaction_ref, "pay_rzp_ok_001")
+                self.assertEqual(payment.paid_order_id, order_id)
+
+                # Re-submitting the SAME payment ID is idempotent (200)
+                idem_verify = self.client_a.post(
+                    reverse("api_v1:razorpay_verify"),
+                    data={
+                        "order_id": order_id,
+                        "razorpay_order_id": "order_rzp_test_001",
+                        "razorpay_payment_id": "pay_rzp_ok_001",
+                        "razorpay_signature": valid_sig,
+                    },
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_a,
+                )
+                self.assertEqual(idem_verify.status_code, 200)
+
+            # Duplicate payment initiation or different payment ID blocked with 409
             dup_init = self.client_a.post(
                 reverse("api_v1:razorpay_initiate"),
                 data={"order_id": order_id},
@@ -1349,6 +1429,178 @@ class RazorpayPaymentTests(TransactionTestCase):
                 HTTP_X_CSRFTOKEN=csrf_a,
             )
             self.assertEqual(dup_verify.status_code, 409)
+
+    def test_live_keys_rejected_reconciliation_and_admin_transitions(self):
+        from unittest.mock import patch
+
+        order_data, csrf_a = self._create_online_order("NET_BANKING")
+        order_id = order_data["id"]
+        online_payment_id = order_data["payments"][0]["id"]
+
+        # Live Razorpay keys must be rejected
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_live_forbidden"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "live_secret"),
+        ):
+            live_resp = self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": order_id},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(live_resp.status_code, 503)
+
+        # Admin cannot manually mark an online payment PAID
+        UserModel = get_user_model()
+        admin_user = UserModel.objects.create_user(
+            username="rzp_adm", email="rzpadm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=admin_user, employee_code="EMP-RZP-1", role_title="Manager", phone_no="9999999999", is_active=True
+        )
+        adm_client = Client(enforce_csrf_checks=True)
+        adm_client.force_login(admin_user)
+        csrf_adm = self._csrf(adm_client)
+
+        bad_adm_pay = adm_client.patch(
+            reverse("api_v1:admin_payment_detail", args=[online_payment_id]),
+            data={"payment_status": "PAID"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(bad_adm_pay.status_code, 400)
+
+        # Unpaid online order cannot be fulfilled (READY or COMPLETED)
+        self.assertEqual(
+            adm_client.patch(
+                reverse("api_v1:admin_order_detail", args=[order_id]),
+                data={"order_status": "READY"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            adm_client.patch(
+                reverse("api_v1:admin_order_detail", args=[order_id]),
+                data={"order_status": "COMPLETED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            400,
+        )
+
+        # Initiate test order, then simulate missed callback -> reconcile recovers PAID
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+            patch("razorpay.resources.Order.create", return_value={"id": "order_rzp_rec_001"}),
+        ):
+            self.assertEqual(
+                self.client_a.post(
+                    reverse("api_v1:razorpay_initiate"),
+                    data={"order_id": order_id},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_a,
+                ).status_code,
+                200,
+            )
+
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+            patch(
+                "razorpay.resources.Order.payments",
+                return_value={
+                    "items": [
+                        {
+                            "id": "pay_rzp_rec_999",
+                            "order_id": "order_rzp_rec_001",
+                            "status": "captured",
+                            "amount": 44000,
+                            "currency": "INR",
+                        }
+                    ]
+                },
+            ),
+        ):
+            rec_resp = self.client_a.post(
+                reverse("api_v1:razorpay_reconcile"),
+                data={"order_id": order_id},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(rec_resp.status_code, 200)
+            self.assertTrue(rec_resp.json()["reconciled"])
+            self.assertEqual(Payment.objects.get(pk=online_payment_id).payment_status, Payment.Status.PAID)
+
+        # Invalid payment transition PAID -> PENDING rejected
+        self.assertEqual(
+            adm_client.patch(
+                reverse("api_v1:admin_payment_detail", args=[online_payment_id]),
+                data={"payment_status": "PENDING"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            400,
+        )
+
+        # Invalid order transition COMPLETED -> PREPARING rejected (while PAID)
+        self.assertEqual(
+            adm_client.patch(
+                reverse("api_v1:admin_order_detail", args=[order_id]),
+                data={"order_status": "COMPLETED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            adm_client.patch(
+                reverse("api_v1:admin_order_detail", args=[order_id]),
+                data={"order_status": "PREPARING"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            400,
+        )
+
+        # Online refund cannot be falsely marked REFUNDED without gateway confirmation
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+            patch(
+                "razorpay.resources.Payment.fetch",
+                return_value={"id": "pay_rzp_rec_999", "status": "captured", "amount_refunded": 0},
+            ),
+        ):
+            self.assertEqual(
+                adm_client.patch(
+                    reverse("api_v1:admin_payment_detail", args=[online_payment_id]),
+                    data={"payment_status": "REFUNDED"},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_adm,
+                ).status_code,
+                400,
+            )
+
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+            patch(
+                "razorpay.resources.Payment.fetch",
+                return_value={"id": "pay_rzp_rec_999", "status": "refunded", "amount_refunded": 44000},
+            ),
+        ):
+            self.assertEqual(
+                adm_client.patch(
+                    reverse("api_v1:admin_payment_detail", args=[online_payment_id]),
+                    data={"payment_status": "REFUNDED"},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_adm,
+                ).status_code,
+                200,
+            )
 
     def test_razorpay_cancel_ownership_and_cash_restriction(self):
         from unittest.mock import patch

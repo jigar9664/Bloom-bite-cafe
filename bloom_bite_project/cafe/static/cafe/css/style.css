@@ -1457,6 +1457,7 @@ a:focus {
   border-color: rgba(255, 255, 255, 0.35);
   background: rgba(255, 255, 255, 0.08);
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .bb_profile_hero .bb_btn_secondary:hover {

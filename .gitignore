@@ -1,0 +1,23 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python and Django
+__pycache__/
+*.pyc
+venv/
+.venv/
+db.sqlite3
+
+# Node.js
+node_modules/
+dist/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log

@@ -1,0 +1,29 @@
+{% extends 'cafe/admin_base.html' %}
+
+{% block title %}Event Bookings | Bloom &amp; Bite Admin{% endblock %}
+
+{% block admin_content %}
+  <div class="admin_page_header">
+    <div>
+      <h1>Event Bookings</h1>
+      <p>Manage birthday, anniversary, meetup, and lounge event requests.</p>
+    </div>
+  </div>
+
+  <div class="data_table_wrap">
+    <table class="admin_table">
+      <thead>
+        <tr>
+          <th>Booking ID</th>
+          <th>Customer</th>
+          <th>Event Type</th>
+          <th>Date &amp; Time</th>
+          <th>Guests</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="adminBookingsTbody"></tbody>
+    </table>
+  </div>
+{% endblock %}

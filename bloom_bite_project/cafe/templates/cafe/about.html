@@ -1,0 +1,113 @@
+{% extends 'cafe/base.html' %}
+{% load static %}
+
+{% block title %}About | Bloom &amp; Bite Cafe{% endblock %}
+{% block meta_keywords %}About Bloom & Bite Cafe, company profile, Gujarat University BCA project{% endblock %}
+{% block meta_description %}Company profile and objectives of Bloom & Bite Cafe Management Web Application.{% endblock %}
+
+{% block content %}
+    <section class="about_section layout_padding">
+      <div class="container">
+        <div class="row">
+          <div class="col-md-6">
+            <div class="img-box">
+              <img src="{% static 'cafe/images/about-cafe.jpg' %}" alt="Warm interior of Bloom &amp; Bite Cafe" loading="eager">
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="detail-box">
+              <div class="heading_container">
+                <h2>About Bloom &amp; Bite Cafe</h2>
+              </div>
+              <p>
+                Bloom &amp; Bite is a modern cafe concept where customers can enjoy food and beverages in a comfortable setting. The cafe focuses on quality, friendly service, and a simple ordering experience.
+              </p>
+              <p>
+                Our aim is to make in-cafe services easy to access for seated guests and easier to organise for staff through one reliable interface covering menu browsing, table ordering, event bookings, and feedback. We operate strictly for dine-in and counter pickup — no home delivery is offered.
+              </p>
+              <a href="{% url 'cafe:menu' %}">Explore Menu</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="values_section layout_padding">
+      <div class="container">
+        <div class="heading_container heading_center mb-5">
+          <h2>What We Offer</h2>
+          <p>Core workflows outlined in the Bloom &amp; Bite Cafe Management project.</p>
+        </div>
+
+        <div class="row">
+          <div class="col-md-6 mb-4">
+            <div class="value_item">
+              <h5>Clear Menu &amp; INR Pricing</h5>
+              <p>
+                Food and beverage categories led by specialty coffee, cold coffee, tea, cafe snacks, and bakery desserts with clear item details and transparent &#8377; prices.
+              </p>
+            </div>
+          </div>
+          <div class="col-md-6 mb-4">
+            <div class="value_item">
+              <h5>Convenient Ordering</h5>
+              <p>
+                Add items to your cart, adjust quantities, choose a payment method in checkout, and view order status updates right from your account panel.
+              </p>
+            </div>
+          </div>
+          <div class="col-md-6 mb-4 mb-md-0">
+            <div class="value_item">
+              <h5>Events &amp; Table Reservations</h5>
+              <p>
+                Request regular cafe tables or special event setups by selecting event type, date, time, package, guest count, and any special requirements.
+              </p>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="value_item">
+              <h5>Admin Management UI</h5>
+              <p>
+                Review menu availability, incoming orders, event booking requests, customers, ratings, and summary metrics in one organised demo portal.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-center mt-5">
+          <a href="{% url 'cafe:admin_portal' %}" class="bb_btn_primary">Open Admin Portal (Demo)</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="policies_section layout_padding2">
+      <div class="container">
+        <div class="heading_container heading_center">
+          <h2>Cafe House Notes</h2>
+          <p>Helpful details for guests visiting Bloom &amp; Bite Cafe.</p>
+        </div>
+        <div class="policy_grid">
+          <div class="policy_card">
+            <i class="fa fa-ban" aria-hidden="true"></i>
+            <h5>No Home Delivery</h5>
+            <p>All food and beverages are prepared fresh to be enjoyed inside the cafe via dine-in or counter pickup only.</p>
+          </div>
+          <div class="policy_card">
+            <i class="fa fa-wifi" aria-hidden="true"></i>
+            <h5>Work &amp; Study Friendly</h5>
+            <p>Complimentary Wi-Fi and charging points are available at wall-side tables during weekday hours.</p>
+          </div>
+          <div class="policy_card">
+            <i class="fa fa-leaf" aria-hidden="true"></i>
+            <h5>Customisations &amp; Notes</h5>
+            <p>Request less sugar, extra espresso shot, or vegetarian notes directly when ordering at the counter.</p>
+          </div>
+          <div class="policy_card">
+            <i class="fa fa-calendar-check-o" aria-hidden="true"></i>
+            <h5>Group Celebrations</h5>
+            <p>For birthdays or college meetups of 6 or more guests, submit an event booking request in advance.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+{% endblock %}

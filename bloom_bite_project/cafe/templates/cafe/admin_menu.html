@@ -1,0 +1,55 @@
+{% extends 'cafe/admin_base.html' %}
+
+{% block title %}Menu Items | Bloom &amp; Bite Admin{% endblock %}
+
+{% block admin_content %}
+  <div class="admin_page_header">
+    <div>
+      <h1>Menu Items</h1>
+      <p>Add new cafe items or toggle availability between Available and Sold Out.</p>
+    </div>
+  </div>
+
+  <form id="adminAddMenuForm" class="bb_record_card mb-3">
+    <strong class="d-block mb-2">Add Menu Item</strong>
+    <div class="row">
+      <div class="col-md-4 mb-2">
+        <label for="admItemName" class="sr-only">Item Name</label>
+        <input id="admItemName" type="text" class="form-control" placeholder="Item name (e.g. Mocha Cold Brew)" required>
+      </div>
+      <div class="col-md-3 mb-2">
+        <label for="admItemCat" class="sr-only">Category</label>
+        <select id="admItemCat" class="form-control">
+          <option value="Coffee">Coffee</option>
+          <option value="Cold Coffee">Cold Coffee</option>
+          <option value="Tea &amp; Beverages">Tea &amp; Beverages</option>
+          <option value="Cafe Snacks">Cafe Snacks</option>
+          <option value="Desserts &amp; Bakery">Desserts &amp; Bakery</option>
+        </select>
+      </div>
+      <div class="col-md-3 mb-2">
+        <label for="admItemPrice" class="sr-only">Price in INR</label>
+        <input id="admItemPrice" type="number" min="1" class="form-control" placeholder="Price in ₹" required>
+      </div>
+      <div class="col-md-2 mb-2">
+        <button type="submit" class="bb_btn_primary w-100">Add Item</button>
+      </div>
+    </div>
+  </form>
+
+  <div class="data_table_wrap">
+    <table class="admin_table">
+      <thead>
+        <tr>
+          <th>Item ID</th>
+          <th>Name</th>
+          <th>Category</th>
+          <th>Price (&#8377;)</th>
+          <th>Availability</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="adminMenuTbody"></tbody>
+    </table>
+  </div>
+{% endblock %}

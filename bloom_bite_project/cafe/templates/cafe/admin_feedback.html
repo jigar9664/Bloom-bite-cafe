@@ -1,0 +1,27 @@
+{% extends 'cafe/admin_base.html' %}
+
+{% block title %}Feedback | Bloom &amp; Bite Admin{% endblock %}
+
+{% block admin_content %}
+  <div class="admin_page_header">
+    <div>
+      <h1>Feedback</h1>
+      <p>Guest ratings and reviews submitted on the cafe website.</p>
+    </div>
+  </div>
+
+  <div class="data_table_wrap">
+    <table class="admin_table">
+      <thead>
+        <tr>
+          <th>Feedback ID</th>
+          <th>Customer</th>
+          <th>Rating</th>
+          <th>Review</th>
+          <th>Date</th>
+        </tr>
+      </thead>
+      <tbody id="adminFeedbackTbody"></tbody>
+    </table>
+  </div>
+{% endblock %}

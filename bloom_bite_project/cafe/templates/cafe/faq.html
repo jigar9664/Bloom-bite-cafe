@@ -1,0 +1,75 @@
+{% extends 'cafe/base.html' %}
+{% load static %}
+
+{% block title %}FAQ | Bloom &amp; Bite Cafe{% endblock %}
+{% block meta_keywords %}Bloom & Bite Cafe FAQ, dine-in ordering, table booking, Ahmedabad cafe{% endblock %}
+{% block meta_description %}Frequently Asked Questions about ordering, seating, payments, and events inside Bloom & Bite Cafe.{% endblock %}
+
+{% block content %}
+    <section class="faq_section layout_padding">
+      <div class="container">
+        <div class="heading_container heading_center">
+          <h2>Frequently Asked Questions</h2>
+          <p>Everything you need to know about ordering, seating, and events inside Bloom &amp; Bite Cafe.</p>
+        </div>
+
+        <div class="faq_list">
+          <details class="faq_item" open>
+            <summary>Do you offer home delivery or online delivery apps?</summary>
+            <div class="faq_answer">
+              <p>No. Bloom &amp; Bite Cafe is strictly for dine-in and in-cafe counter pickup only. This website is designed to be used inside the cafe so you can browse the menu, order from your table, and avoid waiting at the counter.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>How do I place an order from my table?</summary>
+            <div class="faq_answer">
+              <p>Open the <a href="{% url 'cafe:menu' %}">Menu</a> page, add your coffee, chai, snacks, or desserts to the cart, click the cart icon, select your table number (or Counter Pickup), choose your payment method, and confirm your order. Your status updates inside your Account panel.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>Are all menu prices in Indian Rupees (&#8377;)?</summary>
+            <div class="faq_answer">
+              <p>Yes. Every beverage, snack, and dessert is clearly priced in &#8377; (INR), with no hidden home delivery fees or packaging surcharges.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>Which payment methods are accepted inside the cafe?</summary>
+            <div class="faq_answer">
+              <p>We accept UPI, Debit/Credit Cards, Net Banking, and Cash at the Counter. In this frontend demonstration, payments are simulated locally in your browser.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>Can I reserve a table or book a special event?</summary>
+            <div class="faq_answer">
+              <p>Yes. Visit the <a href="{% url 'cafe:book' %}">Events &amp; Table</a> page to pick your event type (table reservation, birthday, anniversary, college meetup, or corporate coffee session), package, date, time, and guest count for in-cafe gatherings.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>Where is Bloom &amp; Bite Cafe located and what are the hours?</summary>
+            <div class="faq_answer">
+              <p>We are located at Khokhra, Maninagar, Ahmedabad - 380008, Gujarat, and open everyday from 8:00 AM to 10:30 PM.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>How can I track my order or share feedback?</summary>
+            <div class="faq_answer">
+              <p>Click the user icon in the top navigation bar to view your Orders (Preparing, Ready, Completed) and Bookings. You can also submit a 1 to 5 star rating and review in the Feedback section on the <a href="{% url 'cafe:home' %}">Home</a> page.</p>
+            </div>
+          </details>
+
+          <details class="faq_item">
+            <summary>Do I need an account to browse the menu?</summary>
+            <div class="faq_answer">
+              <p>No, anyone can browse and search the menu freely. Creating a demo account lets you keep your profile details, order history, and event bookings in one place inside your browser.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+{% endblock %}

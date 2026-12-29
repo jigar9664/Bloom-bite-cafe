@@ -8,22 +8,43 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..models import Notification, Order, Payment
-from .permissions import IsCustomer
+from .permissions import IsCafeAdmin, IsCustomer
 from .serializers import (
     OrderSerializer,
     RazorpayFailureSerializer,
     RazorpayInitiateSerializer,
+    RazorpayReconcileSerializer,
     RazorpayVerifySerializer,
 )
 
 
 def _get_razorpay_client():
-    """Return a configured Razorpay Test Mode client from Django settings."""
+    """Return a strictly Test-Mode Razorpay client or (None, None, error_response)."""
     key_id = (getattr(settings, "RAZORPAY_KEY_ID", "") or "").strip()
     key_secret = (getattr(settings, "RAZORPAY_KEY_SECRET", "") or "").strip()
     if not key_id or not key_secret:
-        return None, None
-    return razorpay.Client(auth=(key_id, key_secret)), key_id
+        return (
+            None,
+            None,
+            Response(
+                {"detail": "Razorpay test credentials are not configured."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            ),
+        )
+    if not key_id.startswith("rzp_test_"):
+        return (
+            None,
+            None,
+            Response(
+                {"detail": "Live Razorpay credentials are rejected; only Test Mode (rzp_test_*) is permitted."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            ),
+        )
+    return razorpay.Client(auth=(key_id, key_secret)), key_id, None
+
+
+def _expected_amount_paise(order: Order) -> int:
+    return int((order.total_amount * Decimal("100")).quantize(Decimal("1")))
 
 
 def _embed_rzp_order_ref(existing_details: str, rzp_order_id: str) -> str:
@@ -41,8 +62,45 @@ def _extract_rzp_order_ref(masked_details: str) -> str:
     return masked_details.split(" | RZP:", 1)[1].split(" | ", 1)[0].strip()
 
 
+def _reconcile_gateway_payments(client, order: Order, payment: Payment, rzp_order_id: str, recipient_user):
+    """Query Razorpay for captured payments on rzp_order_id and mark PAID if verified."""
+    if not rzp_order_id:
+        return False, None
+    expected_paise = _expected_amount_paise(order)
+    try:
+        resp = client.order.payments(rzp_order_id)
+    except Exception:
+        return False, None
+
+    for item in resp.get("items", []) if isinstance(resp, dict) else []:
+        if (
+            item.get("status") == "captured"
+            and item.get("order_id") == rzp_order_id
+            and item.get("currency") == "INR"
+            and int(item.get("amount") or 0) == expected_paise
+        ):
+            rzp_payment_id = (item.get("id") or "").strip()
+            if not rzp_payment_id:
+                continue
+            if Payment.objects.filter(transaction_ref=rzp_payment_id).exclude(pk=payment.pk).exists():
+                continue
+            payment.payment_status = Payment.Status.PAID
+            payment.transaction_ref = rzp_payment_id
+            payment.amount = order.total_amount
+            payment.save()
+            Notification.objects.create(
+                recipient=recipient_user,
+                title="Payment Verified",
+                message=f"Payment {rzp_payment_id} reconciled for order {order.order_number}.",
+                notification_type=Notification.Type.PAYMENT,
+                related_object_id=order.order_number,
+            )
+            return True, rzp_payment_id
+    return False, None
+
+
 class RazorpayInitiateView(APIView):
-    """Create a Razorpay Test Mode order for an authenticated customer's unpaid order."""
+    """Idempotently create or reuse a Razorpay Test Mode order for an unpaid order."""
 
     permission_classes = [IsCustomer]
 
@@ -51,12 +109,9 @@ class RazorpayInitiateView(APIView):
         serializer.is_valid(raise_exception=True)
         order_id = serializer.validated_data["order_id"]
 
-        client, key_id = _get_razorpay_client()
-        if client is None:
-            return Response(
-                {"detail": "Razorpay test credentials are not configured."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+        client, key_id, err_resp = _get_razorpay_client()
+        if err_resp is not None:
+            return err_resp
 
         customer = request.user.customer_profile
         with transaction.atomic():
@@ -98,37 +153,68 @@ class RazorpayInitiateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            amount_paise = int((order.total_amount * Decimal("100")).quantize(Decimal("1")))
+            amount_paise = _expected_amount_paise(order)
             if amount_paise < 100:
                 return Response(
                     {"detail": "Order amount must be at least ₹1.00 for Razorpay."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            try:
-                rzp_order = client.order.create(
-                    {
-                        "amount": amount_paise,
-                        "currency": "INR",
-                        "receipt": order.order_number,
-                        "notes": {
-                            "order_id": str(order.id),
-                            "order_number": order.order_number,
+            existing_rzp_order_id = _extract_rzp_order_ref(payment.masked_details)
+            rzp_order_id = ""
+            if existing_rzp_order_id:
+                reconciled, txn_id = _reconcile_gateway_payments(
+                    client, order, payment, existing_rzp_order_id, customer.user
+                )
+                if reconciled:
+                    return Response(
+                        {
+                            "detail": "This order was already paid on Razorpay and has been reconciled.",
+                            "transaction_ref": txn_id,
                         },
-                    }
-                )
-            except Exception:
-                return Response(
-                    {"detail": "Unable to initiate Razorpay test order. Please try again."},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                try:
+                    existing_gw = client.order.fetch(existing_rzp_order_id)
+                except Exception:
+                    return Response(
+                        {"detail": "Unable to verify existing Razorpay order status. Please retry."},
+                        status=status.HTTP_502_BAD_GATEWAY,
+                    )
+                if (
+                    isinstance(existing_gw, dict)
+                    and existing_gw.get("status") in {"created", "attempted"}
+                    and int(existing_gw.get("amount") or 0) == amount_paise
+                    and existing_gw.get("currency") == "INR"
+                ):
+                    rzp_order_id = existing_rzp_order_id
 
-            rzp_order_id = rzp_order.get("id", "")
             if not rzp_order_id:
-                return Response(
-                    {"detail": "Razorpay did not return an order identifier."},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
+                try:
+                    rzp_order = client.order.create(
+                        {
+                            "amount": amount_paise,
+                            "currency": "INR",
+                            "receipt": order.order_number,
+                            "payment_capture": 1,
+                            "notes": {
+                                "order_id": str(order.id),
+                                "order_number": order.order_number,
+                            },
+                        }
+                    )
+                except Exception:
+                    return Response(
+                        {"detail": "Unable to initiate Razorpay test order. Please try again."},
+                        status=status.HTTP_502_BAD_GATEWAY,
+                    )
+
+                rzp_order_id = rzp_order.get("id", "")
+                if not rzp_order_id:
+                    return Response(
+                        {"detail": "Razorpay did not return an order identifier."},
+                        status=status.HTTP_502_BAD_GATEWAY,
+                    )
 
             payment.payment_status = Payment.Status.PENDING
             payment.amount = order.total_amount
@@ -154,7 +240,7 @@ class RazorpayInitiateView(APIView):
 
 
 class RazorpayVerifyView(APIView):
-    """Verify Razorpay payment signature server-side and mark the payment PAID."""
+    """Verify signature + gateway capture/amount/currency server-side and mark PAID."""
 
     permission_classes = [IsCustomer]
 
@@ -163,12 +249,9 @@ class RazorpayVerifyView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        client, _ = _get_razorpay_client()
-        if client is None:
-            return Response(
-                {"detail": "Razorpay test credentials are not configured."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+        client, _, err_resp = _get_razorpay_client()
+        if err_resp is not None:
+            return err_resp
 
         customer = request.user.customer_profile
         order_id = data["order_id"]
@@ -185,9 +268,21 @@ class RazorpayVerifyView(APIView):
             if not order:
                 return Response({"detail": "Order not found."}, status=status.HTTP_404_NOT_FOUND)
 
-            if Payment.objects.select_for_update().filter(
-                order=order, payment_status=Payment.Status.PAID
-            ).exists():
+            paid_payment = (
+                Payment.objects.select_for_update()
+                .filter(order=order, payment_status=Payment.Status.PAID)
+                .first()
+            )
+            if paid_payment:
+                if paid_payment.transaction_ref == rzp_payment_id:
+                    return Response(
+                        {
+                            "detail": "Payment already verified.",
+                            "order": OrderSerializer(order).data,
+                            "transaction_ref": rzp_payment_id,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
                 return Response(
                     {"detail": "Duplicate payment blocked: order is already paid."},
                     status=status.HTTP_409_CONFLICT,
@@ -235,6 +330,29 @@ class RazorpayVerifyView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            try:
+                gw_payment = client.payment.fetch(rzp_payment_id)
+            except Exception:
+                return Response(
+                    {"detail": "Unable to verify captured status with Razorpay. Please retry reconciliation."},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+
+            expected_paise = _expected_amount_paise(order)
+            if (
+                not isinstance(gw_payment, dict)
+                or gw_payment.get("order_id") != rzp_order_id
+                or gw_payment.get("status") != "captured"
+                or gw_payment.get("currency") != "INR"
+                or int(gw_payment.get("amount") or 0) != expected_paise
+            ):
+                payment.payment_status = Payment.Status.FAILED
+                payment.save()
+                return Response(
+                    {"detail": "Gateway payment capture, amount, currency, or order ID mismatch."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             payment.payment_status = Payment.Status.PAID
             payment.transaction_ref = rzp_payment_id
             payment.amount = order.total_amount
@@ -275,6 +393,7 @@ class RazorpayFailureView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
+        client, _, _ = _get_razorpay_client()
         customer = request.user.customer_profile
         with transaction.atomic():
             order = (
@@ -314,12 +433,111 @@ class RazorpayFailureView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            effective_rzp_order_id = rzp_order_id or stored_rzp_order_id
+            if client and effective_rzp_order_id:
+                reconciled, txn_id = _reconcile_gateway_payments(
+                    client, order, payment, effective_rzp_order_id, request.user
+                )
+                if reconciled:
+                    return Response(
+                        {
+                            "detail": "Payment was captured on Razorpay and reconciled as PAID.",
+                            "payment_status": Payment.Status.PAID,
+                            "transaction_ref": txn_id,
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
             payment.payment_status = Payment.Status.FAILED
             payment.save()
 
         return Response(
             {
                 "detail": data.get("reason") or "Payment failed or cancelled.",
+                "payment_status": payment.payment_status,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class RazorpayReconcileView(APIView):
+    """Recover missed Razorpay callbacks by querying gateway order payments server-side."""
+
+    permission_classes = [IsCustomer | IsCafeAdmin]
+
+    def post(self, request):
+        serializer = RazorpayReconcileSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        order_id = serializer.validated_data["order_id"]
+
+        client, _, err_resp = _get_razorpay_client()
+        if err_resp is not None:
+            return err_resp
+
+        is_admin = IsCafeAdmin().has_permission(request, self)
+        with transaction.atomic():
+            qs = Order.objects.select_for_update().select_related("customer__user").filter(pk=order_id)
+            if not is_admin:
+                qs = qs.filter(customer=request.user.customer_profile)
+            order = qs.first()
+            if not order:
+                return Response({"detail": "Order not found."}, status=status.HTTP_404_NOT_FOUND)
+
+            paid_payment = (
+                Payment.objects.select_for_update()
+                .filter(order=order, payment_status=Payment.Status.PAID)
+                .first()
+            )
+            if paid_payment:
+                return Response(
+                    {
+                        "reconciled": True,
+                        "detail": "Payment is already verified.",
+                        "transaction_ref": paid_payment.transaction_ref,
+                        "order": OrderSerializer(order).data,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+            payment = (
+                Payment.objects.select_for_update()
+                .filter(order=order)
+                .exclude(payment_method=Payment.Method.CASH)
+                .order_by("-created_at")
+                .first()
+            )
+            if not payment:
+                return Response(
+                    {"detail": "No online payment record found for this order."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            rzp_order_id = _extract_rzp_order_ref(payment.masked_details)
+            if not rzp_order_id:
+                return Response(
+                    {"detail": "No Razorpay order ID recorded for this order yet."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            reconciled, txn_id = _reconcile_gateway_payments(
+                client, order, payment, rzp_order_id, order.customer.user
+            )
+
+        order.refresh_from_db()
+        if reconciled:
+            return Response(
+                {
+                    "reconciled": True,
+                    "detail": "Payment reconciled from Razorpay gateway.",
+                    "transaction_ref": txn_id,
+                    "order": OrderSerializer(order).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        return Response(
+            {
+                "reconciled": False,
+                "detail": "No captured payment found on Razorpay yet.",
                 "payment_status": payment.payment_status,
             },
             status=status.HTTP_200_OK,

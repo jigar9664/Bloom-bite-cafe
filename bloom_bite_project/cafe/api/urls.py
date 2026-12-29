@@ -33,6 +33,7 @@ from .order_views import (
 from .payment_views import (
     RazorpayFailureView,
     RazorpayInitiateView,
+    RazorpayReconcileView,
     RazorpayVerifyView,
 )
 from .views import HealthCheckView
@@ -73,4 +74,5 @@ urlpatterns = [
     path("payments/razorpay/initiate/", RazorpayInitiateView.as_view(), name="razorpay_initiate"),
     path("payments/razorpay/verify/", RazorpayVerifyView.as_view(), name="razorpay_verify"),
     path("payments/razorpay/failure/", RazorpayFailureView.as_view(), name="razorpay_failure"),
+    path("payments/razorpay/reconcile/", RazorpayReconcileView.as_view(), name="razorpay_reconcile"),
 ]

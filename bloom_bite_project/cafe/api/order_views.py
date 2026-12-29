@@ -294,21 +294,48 @@ class AdminOrderDetailView(APIView):
         serializer.is_valid(raise_exception=True)
         new_status = serializer.validated_data["order_status"]
 
+        allowed_order_transitions = {
+            Order.Status.PREPARING: {Order.Status.PREPARING, Order.Status.READY, Order.Status.COMPLETED, Order.Status.CANCELLED},
+            Order.Status.READY: {Order.Status.READY, Order.Status.COMPLETED, Order.Status.CANCELLED},
+            Order.Status.COMPLETED: {Order.Status.COMPLETED},
+            Order.Status.CANCELLED: {Order.Status.CANCELLED},
+        }
+
         with transaction.atomic():
             order = get_object_or_404(
                 Order.objects.select_related("customer", "customer__user").select_for_update(),
                 pk=pk,
             )
-            order.order_status = new_status
-            order.save()
+            if new_status not in allowed_order_transitions.get(order.order_status, set()):
+                return Response(
+                    {"detail": f"Invalid order status transition from {order.order_status} to {new_status}."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if new_status in {Order.Status.READY, Order.Status.COMPLETED}:
+                order_payments = list(order.payments.select_for_update())
+                has_paid = any(p.payment_status == Payment.Status.PAID for p in order_payments)
+                is_online_order = any(p.payment_method != Payment.Method.CASH for p in order_payments)
+                if is_online_order and not has_paid:
+                    return Response(
+                        {"detail": "Unpaid online orders cannot be fulfilled until Razorpay payment is verified."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if new_status == Order.Status.COMPLETED and not has_paid:
+                    return Response(
+                        {"detail": "Order cannot be marked COMPLETED without a verified PAID payment."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            if new_status != order.order_status:
+                order.order_status = new_status
+                order.save()
 
-            Notification.objects.create(
-                recipient=order.customer.user,
-                notification_type=Notification.Type.ORDER_STATUS,
-                title=f"Order {order.order_number} is {order.get_order_status_display()}",
-                message=f"Your order {order.order_number} status updated to {order.get_order_status_display()}.",
-                related_object_id=order.order_number,
-            )
+                Notification.objects.create(
+                    recipient=order.customer.user,
+                    notification_type=Notification.Type.ORDER_STATUS,
+                    title=f"Order {order.order_number} is {order.get_order_status_display()}",
+                    message=f"Your order {order.order_number} status updated to {order.get_order_status_display()}.",
+                    related_object_id=order.order_number,
+                )
 
         order = (
             Order.objects.select_related("table", "customer")
@@ -344,20 +371,77 @@ class AdminPaymentDetailView(APIView):
         serializer.is_valid(raise_exception=True)
         new_status = serializer.validated_data["payment_status"]
 
+        allowed_payment_transitions = {
+            Payment.Status.PENDING: {Payment.Status.PENDING, Payment.Status.PAID, Payment.Status.FAILED},
+            Payment.Status.FAILED: {Payment.Status.FAILED, Payment.Status.PAID},
+            Payment.Status.PAID: {Payment.Status.PAID, Payment.Status.REFUNDED},
+            Payment.Status.REFUNDED: {Payment.Status.REFUNDED},
+        }
+
         try:
             with transaction.atomic():
                 payment = get_object_or_404(
                     Payment.objects.select_related("order", "customer", "customer__user").select_for_update(),
                     pk=pk,
                 )
+                if new_status not in allowed_payment_transitions.get(payment.payment_status, set()):
+                    return Response(
+                        {"detail": f"Invalid payment status transition from {payment.payment_status} to {new_status}."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if new_status == Payment.Status.PAID and payment.payment_method != Payment.Method.CASH:
+                    return Response(
+                        {"detail": "Only cash-at-counter payments can be manually confirmed as PAID. Online payments require Razorpay verification."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if new_status == Payment.Status.PAID and payment.order.order_status == Order.Status.CANCELLED:
+                    return Response(
+                        {"detail": "Cannot confirm payment for a cancelled order."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if (
+                    new_status == Payment.Status.REFUNDED
+                    and new_status != payment.payment_status
+                    and payment.payment_method != Payment.Method.CASH
+                ):
+                    from .payment_views import _expected_amount_paise, _get_razorpay_client
+
+                    client, _, err_resp = _get_razorpay_client()
+                    if err_resp is not None:
+                        return err_resp
+                    if not payment.transaction_ref:
+                        return Response(
+                            {"detail": "Cannot mark online payment REFUNDED without a Razorpay transaction reference."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    try:
+                        gw_payment = client.payment.fetch(payment.transaction_ref)
+                    except Exception:
+                        return Response(
+                            {"detail": "Unable to confirm refund status with Razorpay gateway."},
+                            status=status.HTTP_502_BAD_GATEWAY,
+                        )
+                    expected_paise = _expected_amount_paise(payment.order)
+                    is_gw_refunded = isinstance(gw_payment, dict) and (
+                        gw_payment.get("status") == "refunded"
+                        or int(gw_payment.get("amount_refunded") or 0) >= expected_paise
+                    )
+                    if not is_gw_refunded:
+                        return Response(
+                            {"detail": "Online refund cannot be marked REFUNDED without Razorpay gateway refund confirmation."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+
+                changed = new_status != payment.payment_status
                 payment.payment_status = new_status
                 if new_status == Payment.Status.PAID:
                     if not payment.transaction_ref:
                         payment.transaction_ref = f"CTR-{uuid.uuid4().hex[:10].upper()}"
-                    payment.paid_at = timezone.now()
+                    if not payment.paid_at:
+                        payment.paid_at = timezone.now()
                 payment.save()
 
-                if new_status == Payment.Status.PAID:
+                if changed and new_status == Payment.Status.PAID:
                     Notification.objects.create(
                         recipient=payment.customer.user,
                         notification_type=Notification.Type.PAYMENT,

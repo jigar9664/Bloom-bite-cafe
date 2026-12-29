@@ -263,3 +263,7 @@ class RazorpayFailureSerializer(serializers.Serializer):
     order_id = serializers.IntegerField(min_value=1)
     razorpay_order_id = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
     reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default="Payment failed or cancelled")
+
+
+class RazorpayReconcileSerializer(serializers.Serializer):
+    order_id = serializers.IntegerField(min_value=1)

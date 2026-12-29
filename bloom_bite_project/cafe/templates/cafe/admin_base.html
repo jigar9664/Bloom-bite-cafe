@@ -13,7 +13,7 @@
 
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=6" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=7" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}?v=2" rel="stylesheet" />
 </head>
 
@@ -31,10 +31,11 @@
       </a>
     </div>
     <div class="admin_topbar_right">
-      <span class="admin_demo_pill" title="Frontend demo stored in browser localStorage">
+      <span class="admin_demo_pill" title="Authenticated Cafe Administrator">
         <span class="dot" aria-hidden="true"></span>
-        Demo Mode
+        {% if BB_DEMO_MODE %}Admin &middot; UI Demo{% else %}Admin{% endif %}
       </span>
+      <button type="button" class="admin_logout_btn" id="adminLogoutBtn">Sign Out</button>
       <a href="{% url 'cafe:home' %}" class="admin_back_link">Back to Cafe</a>
     </div>
   </header>
@@ -111,8 +112,11 @@
 
   <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
   <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
-  <script>window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";</script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=3"></script>
+  <script>
+    window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
+    window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
+  </script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=4"></script>
 </body>
 
 </html>

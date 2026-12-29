@@ -1,0 +1,54 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+  <title>Admin Sign In | Bloom &amp; Bite Cafe</title>
+  <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png">
+  <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
+  <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=7" rel="stylesheet" />
+  <link href="{% static 'cafe/css/responsive.css' %}?v=2" rel="stylesheet" />
+</head>
+
+<body class="admin_login_body">
+  <main class="admin_login_card" id="main-content">
+    <div class="admin_login_brand">
+      <svg class="brand_logo_mark" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="20" cy="20" r="18.5" stroke="#d49a3a" stroke-width="1.6" fill="rgba(212,154,58,0.12)"/><path d="M12 18h12.5v5.5a6.25 6.25 0 0 1-12.5 0V18Z" stroke="#fffaf2" stroke-width="1.7" stroke-linejoin="round"/><path d="M24.5 19.5h2a2.5 2.5 0 0 1 0 5h-2" stroke="#fffaf2" stroke-width="1.6" stroke-linecap="round"/><path d="M10.5 31h16" stroke="#d49a3a" stroke-width="1.7" stroke-linecap="round"/><path d="M18.2 14.8c0-2.6 2-4.4 4.3-4.6-.2 2.4-1.8 4.4-4.3 4.6Z" fill="#d49a3a"/><path d="M18.2 14.8c-.4-2.1-1.9-3.5-3.9-3.7.2 2 1.6 3.5 3.9 3.7Z" fill="#fffaf2" opacity="0.9"/></svg>
+      <span>Bloom &amp; Bite Cafe</span>
+    </div>
+    <h1>Administrator Sign In</h1>
+    <p class="admin_login_sub">Authorized cafe staff only. Use your administrator email and password.</p>
+
+    <form id="adminLoginForm" novalidate data-next-url="{{ next_url|default:'/portal/' }}">
+      {% csrf_token %}
+      <div class="form-group">
+        <label for="adminEmail">Administrator Email</label>
+        <input id="adminEmail" type="email" class="form-control" required autocomplete="email" placeholder="admin@bloomandbitecafe.in">
+      </div>
+      <div class="form-group">
+        <label for="adminPassword">Password</label>
+        <input id="adminPassword" type="password" class="form-control" required autocomplete="current-password" placeholder="Enter your password">
+      </div>
+      <button type="submit" class="bb_btn_primary w-100" id="adminLoginSubmitBtn">Sign In to Admin Portal</button>
+      <div id="adminLoginFeedback" class="booking_feedback" role="status" aria-live="polite"></div>
+    </form>
+
+    <div class="admin_login_footer">
+      <a href="{% url 'cafe:home' %}"><i class="fa fa-arrow-left" aria-hidden="true"></i> Back to Cafe Website</a>
+    </div>
+  </main>
+
+  <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
+  <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
+  <script>
+    window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
+    window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
+  </script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=4"></script>
+</body>
+
+</html>

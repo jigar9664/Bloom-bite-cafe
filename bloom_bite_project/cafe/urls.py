@@ -9,6 +9,7 @@ urlpatterns = [
     path("about/", views.about, name="about"),
     path("book/", views.book, name="book"),
     path("faq/", views.faq, name="faq"),
+    path("portal/login/", views.admin_login, name="admin_login"),
     path("portal/", views.admin_portal, name="admin_portal"),
     path("portal/orders/", views.admin_orders, name="admin_orders"),
     path("portal/menu/", views.admin_menu, name="admin_menu"),

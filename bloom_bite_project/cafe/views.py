@@ -1,15 +1,21 @@
-from django.conf import settings
-from django.http import Http404
-from django.shortcuts import render
+from django.core.exceptions import PermissionDenied
+from django.shortcuts import redirect, render
+from django.urls import reverse
 
-_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
+from cafe.api.permissions import IsCafeAdmin
 
 
-def _render_local_admin(request, template_name):
-    """Restrict the frontend-only demo admin portal to local development."""
-    host = request.get_host().split(":")[0].lower()
-    if not settings.DEBUG or host not in _LOCAL_HOSTS:
-        raise Http404("Demo admin portal is available in local development only.")
+def _is_active_cafe_admin(request):
+    return IsCafeAdmin().has_permission(request, None)
+
+
+def _render_cafe_admin(request, template_name):
+    """Require an authenticated active CafeAdmin for all admin portal pages."""
+    if not request.user.is_authenticated:
+        login_url = reverse("cafe:admin_login")
+        return redirect(f"{login_url}?next={request.path}")
+    if not _is_active_cafe_admin(request):
+        raise PermissionDenied("Administrator privileges are required.")
     return render(request, template_name)
 
 
@@ -33,37 +39,46 @@ def faq(request):
     return render(request, "cafe/faq.html")
 
 
+def admin_login(request):
+    if _is_active_cafe_admin(request):
+        return redirect("cafe:admin_portal")
+    next_url = request.GET.get("next", "/portal/")
+    if not next_url.startswith("/"):
+        next_url = "/portal/"
+    return render(request, "cafe/admin_login.html", {"next_url": next_url})
+
+
 def admin_portal(request):
-    return _render_local_admin(request, "cafe/admin_portal.html")
+    return _render_cafe_admin(request, "cafe/admin_portal.html")
 
 
 def admin_orders(request):
-    return _render_local_admin(request, "cafe/admin_orders.html")
+    return _render_cafe_admin(request, "cafe/admin_orders.html")
 
 
 def admin_menu(request):
-    return _render_local_admin(request, "cafe/admin_menu.html")
+    return _render_cafe_admin(request, "cafe/admin_menu.html")
 
 
 def admin_payments(request):
-    return _render_local_admin(request, "cafe/admin_payments.html")
+    return _render_cafe_admin(request, "cafe/admin_payments.html")
 
 
 def admin_reservations(request):
-    return _render_local_admin(request, "cafe/admin_reservations.html")
+    return _render_cafe_admin(request, "cafe/admin_reservations.html")
 
 
 def admin_events(request):
-    return _render_local_admin(request, "cafe/admin_events.html")
+    return _render_cafe_admin(request, "cafe/admin_events.html")
 
 
 def admin_customers(request):
-    return _render_local_admin(request, "cafe/admin_customers.html")
+    return _render_cafe_admin(request, "cafe/admin_customers.html")
 
 
 def admin_feedback(request):
-    return _render_local_admin(request, "cafe/admin_feedback.html")
+    return _render_cafe_admin(request, "cafe/admin_feedback.html")
 
 
 def admin_reports(request):
-    return _render_local_admin(request, "cafe/admin_reports.html")
+    return _render_cafe_admin(request, "cafe/admin_reports.html")

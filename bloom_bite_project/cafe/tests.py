@@ -2,6 +2,7 @@ import threading
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
@@ -85,15 +86,56 @@ class DefaultAPISecurityTests(TestCase):
 
 class WebsiteAndAdminRoutesTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = Client(HTTP_HOST="localhost")
+        User = get_user_model()
+        self.admin_user = User.objects.create_user(
+            username="manager@bloomandbitecafe.in",
+            email="manager@bloomandbitecafe.in",
+            password="AdminStrongPassword123!",
+            is_staff=True,
+        )
+        self.admin_profile = Admin.objects.create(
+            user=self.admin_user,
+            employee_code="EMP-001",
+            role_title="Cafe Manager",
+            is_active=True,
+        )
+        self.cust_user = User.objects.create_user(
+            username="guest@example.com",
+            email="guest@example.com",
+            password="GuestStrongPassword123!",
+            is_staff=False,
+        )
+        Customer.objects.create(
+            user=self.cust_user,
+            customer_code="CUST-001",
+            full_name="Guest User",
+            phone_no="9876543210",
+        )
 
     def test_all_customer_routes_return_200(self):
         for name in ("cafe:home", "cafe:menu", "cafe:about", "cafe:book", "cafe:faq"):
             response = self.client.get(reverse(name))
             self.assertEqual(response.status_code, 200, f"Expected 200 for {name}")
 
-    @override_settings(DEBUG=True)
-    def test_all_admin_routes_return_200_in_local_dev(self):
+    def test_admin_login_page_renders_without_public_registration(self):
+        response = self.client.get(reverse("cafe:admin_login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Administrator Sign In")
+
+    def test_unauthenticated_admin_routes_redirect_to_admin_login(self):
+        response = self.client.get(reverse("cafe:admin_portal"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/portal/login/", response.url)
+
+    def test_customer_cannot_access_admin_routes(self):
+        self.client.force_login(self.cust_user)
+        response = self.client.get(reverse("cafe:admin_portal"))
+        self.assertEqual(response.status_code, 403)
+
+    def test_all_admin_routes_return_200_for_authenticated_cafe_admin(self):
+        self.client.force_login(self.admin_user)
         admin_routes = (
             "cafe:admin_portal",
             "cafe:admin_orders",
@@ -109,17 +151,6 @@ class WebsiteAndAdminRoutesTests(TestCase):
             response = self.client.get(reverse(name))
             self.assertEqual(response.status_code, 200, f"Expected 200 for {name}")
 
-    @override_settings(DEBUG=False, ALLOWED_HOSTS=["localhost", "example.com"])
-    def test_admin_routes_return_404_when_debug_false(self):
-        response = self.client.get(reverse("cafe:admin_portal"))
-        self.assertEqual(response.status_code, 404)
-
-    @override_settings(DEBUG=True, ALLOWED_HOSTS=["localhost", "example.com"])
-    def test_admin_routes_return_404_for_non_local_host(self):
-        ext_client = Client(HTTP_HOST="example.com")
-        response = ext_client.get(reverse("cafe:admin_portal"))
-        self.assertEqual(response.status_code, 404)
-
 
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -130,6 +161,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from cafe.models import (
+    Admin,
     CafeTable,
     Customer,
     EventBooking,
@@ -540,3 +572,424 @@ class ConcurrentMySQLBookingTests(TransactionTestCase):
             + EventBooking.objects.filter(event_date=target_date).count()
         )
         self.assertEqual(total_created, 1)
+
+
+class Phase5AuthenticationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
+        self.User = get_user_model()
+        self.admin_user = self.User.objects.create_user(
+            username="admin@bloomandbitecafe.in",
+            email="admin@bloomandbitecafe.in",
+            password="AdminStrongPassword123!",
+            is_staff=True,
+        )
+        self.admin_profile = Admin.objects.create(
+            user=self.admin_user,
+            employee_code="EMP-900",
+            role_title="Owner",
+            is_active=True,
+        )
+
+    def _get_csrf_token(self):
+        self.client.get(reverse("api_v1:auth_csrf"))
+        return self.client.cookies["csrftoken"].value
+
+    def test_csrf_enforced_on_register_login_and_admin_login(self):
+        for url_name in ("api_v1:auth_register", "api_v1:auth_login", "api_v1:auth_admin_login"):
+            resp = self.client.post(
+                reverse(url_name),
+                data={"email": "x@example.com", "password": "StrongPassword123!"},
+                content_type="application/json",
+            )
+            self.assertEqual(resp.status_code, 403, f"CSRF should be enforced on {url_name}")
+
+    def test_customer_register_duplicate_and_weak_password(self):
+        token = self._get_csrf_token()
+
+        # Weak password rejected
+        weak_resp = self.client.post(
+            reverse("api_v1:auth_register"),
+            data={
+                "full_name": "Weak User",
+                "email": "weak@example.com",
+                "phone_no": "9876543210",
+                "password": "123",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(weak_resp.status_code, 400)
+
+        # Valid registration normalizes email and hashes password
+        ok_resp = self.client.post(
+            reverse("api_v1:auth_register"),
+            data={
+                "full_name": "Aarav Shah",
+                "email": "  Aarav@Example.COM ",
+                "phone_no": "9876543210",
+                "address": "Maninagar, Ahmedabad",
+                "password": "StrongPassword123!",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(ok_resp.status_code, 201)
+        self.assertEqual(ok_resp.json()["email"], "aarav@example.com")
+        user = self.User.objects.get(username="aarav@example.com")
+        self.assertNotEqual(user.password, "StrongPassword123!")
+        self.assertTrue(user.check_password("StrongPassword123!"))
+
+        # Duplicate case-insensitive email rejected
+        token = self.client.cookies["csrftoken"].value
+        dup_resp = self.client.post(
+            reverse("api_v1:auth_register"),
+            data={
+                "full_name": "Aarav Dup",
+                "email": "AARAV@example.com",
+                "phone_no": "9876543211",
+                "password": "StrongPassword123!",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(dup_resp.status_code, 400)
+
+    def test_login_rate_limit_disabled_account_and_session_rotation(self):
+        self.User.objects.create_user(
+            username="cust@example.com",
+            email="cust@example.com",
+            password="StrongPassword123!",
+            is_staff=False,
+        )
+        Customer.objects.create(
+            user=self.User.objects.get(username="cust@example.com"),
+            customer_code="CUST-501",
+            full_name="Cust One",
+            phone_no="9876543210",
+        )
+        token = self._get_csrf_token()
+
+        # 5 invalid attempts -> 6th is rate-limited (429)
+        for _ in range(5):
+            r = self.client.post(
+                reverse("api_v1:auth_login"),
+                data={"email": "cust@example.com", "password": "WrongPassword!"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=token,
+            )
+            self.assertEqual(r.status_code, 403)
+        throttled = self.client.post(
+            reverse("api_v1:auth_login"),
+            data={"email": "cust@example.com", "password": "StrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(throttled.status_code, 429)
+
+        cache.clear()
+        # Successful login rotates session key
+        self.client.get(reverse("api_v1:auth_csrf"))
+        pre_key = self.client.session.session_key
+        ok = self.client.post(
+            reverse("api_v1:auth_login"),
+            data={"email": "CUST@example.com", "password": "StrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertNotEqual(self.client.session.session_key, pre_key)
+
+        # Disabled account cannot log in
+        u = self.User.objects.get(username="cust@example.com")
+        u.is_active = False
+        u.save()
+        disabled_resp = self.client.post(
+            reverse("api_v1:auth_login"),
+            data={"email": "cust@example.com", "password": "StrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(disabled_resp.status_code, 403)
+
+    def test_profile_update_password_change_and_logout(self):
+        token = self._get_csrf_token()
+        self.client.post(
+            reverse("api_v1:auth_register"),
+            data={
+                "full_name": "Meera Joshi",
+                "email": "meera@example.com",
+                "phone_no": "9876543210",
+                "password": "StrongPassword123!",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        token = self.client.cookies["csrftoken"].value
+
+        # Update profile
+        patch_resp = self.client.patch(
+            reverse("api_v1:auth_me"),
+            data={"full_name": "Meera Patel", "address": "Khokhra, Ahmedabad"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.json()["full_name"], "Meera Patel")
+
+        # Change password rotates session key
+        old_key = self.client.session.session_key
+        pw_resp = self.client.post(
+            reverse("api_v1:auth_password_change"),
+            data={"current_password": "StrongPassword123!", "new_password": "NewStrongPassword456!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(pw_resp.status_code, 200)
+        self.assertNotEqual(self.client.session.session_key, old_key)
+
+        # Logout flushes session
+        out_resp = self.client.post(
+            reverse("api_v1:auth_logout"),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(out_resp.status_code, 200)
+        self.assertEqual(self.client.get(reverse("api_v1:auth_me")).status_code, 403)
+
+    def test_customer_and_admin_access_separation(self):
+        token = self._get_csrf_token()
+        self.client.post(
+            reverse("api_v1:auth_register"),
+            data={
+                "full_name": "Kiran Patel",
+                "email": "kiran@example.com",
+                "phone_no": "9876543210",
+                "password": "StrongPassword123!",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        token = self.client.cookies["csrftoken"].value
+
+        # Customer cannot log in via admin endpoint or access /portal/
+        adm_try = self.client.post(
+            reverse("api_v1:auth_admin_login"),
+            data={"email": "kiran@example.com", "password": "StrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(adm_try.status_code, 403)
+        self.assertEqual(self.client.get(reverse("cafe:admin_portal")).status_code, 403)
+
+        # Logout customer, then admin logs in via admin endpoint
+        self.client.post(reverse("api_v1:auth_logout"), content_type="application/json", HTTP_X_CSRFTOKEN=token)
+        token = self._get_csrf_token()
+
+        # Admin cannot log in via customer login endpoint
+        cust_try = self.client.post(
+            reverse("api_v1:auth_login"),
+            data={"email": "admin@bloomandbitecafe.in", "password": "AdminStrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(cust_try.status_code, 403)
+
+        # Admin logs in via admin endpoint and accesses /portal/
+        adm_ok = self.client.post(
+            reverse("api_v1:auth_admin_login"),
+            data={"email": "admin@bloomandbitecafe.in", "password": "AdminStrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(adm_ok.status_code, 200)
+        self.assertEqual(self.client.get(reverse("cafe:admin_portal")).status_code, 200)
+        # Admin cannot use customer-only /api/v1/auth/me/
+        self.assertEqual(self.client.get(reverse("api_v1:auth_me")).status_code, 403)
+
+
+class Phase6MenuManagementTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.admin_user = User.objects.create_user(
+            username="menuadmin@bloomandbitecafe.in",
+            email="menuadmin@bloomandbitecafe.in",
+            password="AdminStrongPassword123!",
+            is_staff=True,
+        )
+        Admin.objects.create(
+            user=self.admin_user,
+            employee_code="EMP-MENU",
+            role_title="Menu Manager",
+            is_active=True,
+        )
+        self.cust_user = User.objects.create_user(
+            username="menucust@example.com",
+            email="menucust@example.com",
+            password="CustStrongPassword123!",
+            is_staff=False,
+        )
+        self.cust = Customer.objects.create(
+            user=self.cust_user,
+            customer_code="CUST-MENU",
+            full_name="Menu Guest",
+            phone_no="9876543210",
+        )
+        self.public_client = Client(HTTP_HOST="localhost")
+        self.admin_client = Client(enforce_csrf_checks=True, HTTP_HOST="localhost")
+
+    def test_public_menu_apis_search_filter_and_readonly(self):
+        cats_resp = self.public_client.get(reverse("api_v1:menu_categories"))
+        self.assertEqual(cats_resp.status_code, 200)
+        self.assertEqual(len(cats_resp.json()), 5)
+
+        all_resp = self.public_client.get(reverse("api_v1:menu_items"))
+        self.assertEqual(all_resp.status_code, 200)
+        self.assertEqual(len(all_resp.json()), 30)
+
+        featured_resp = self.public_client.get(reverse("api_v1:menu_items"), {"featured": "true"})
+        self.assertEqual(featured_resp.status_code, 200)
+        self.assertEqual(len(featured_resp.json()), 10)
+
+        coffee_resp = self.public_client.get(reverse("api_v1:menu_items"), {"category": "coffee"})
+        self.assertEqual(coffee_resp.status_code, 200)
+        self.assertEqual(len(coffee_resp.json()), 10)
+
+        search_resp = self.public_client.get(reverse("api_v1:menu_items"), {"search": "Matcha"})
+        self.assertEqual(search_resp.status_code, 200)
+        self.assertEqual(len(search_resp.json()), 1)
+        self.assertEqual(search_resp.json()[0]["name"], "Matcha Latte")
+
+        self.assertEqual(self.public_client.post(reverse("api_v1:menu_items"), {}).status_code, 405)
+
+    def test_non_admin_cannot_access_admin_menu_apis(self):
+        self.assertEqual(self.public_client.get(reverse("api_v1:admin_menu_items")).status_code, 403)
+        self.public_client.force_login(self.cust_user)
+        self.assertEqual(self.public_client.get(reverse("api_v1:admin_menu_items")).status_code, 403)
+
+    def test_admin_menu_crud_validation_multi_session_and_order_protection(self):
+        self.admin_client.get(reverse("api_v1:auth_csrf"))
+        csrf = self.admin_client.cookies["csrftoken"].value
+        login_resp = self.admin_client.post(
+            reverse("api_v1:auth_admin_login"),
+            data={"email": "menuadmin@bloomandbitecafe.in", "password": "AdminStrongPassword123!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        csrf = self.admin_client.cookies["csrftoken"].value
+
+        coffee_cat = MenuCategory.objects.get(slug="coffee")
+
+        # Invalid price & unsafe image_path rejected
+        bad_price = self.admin_client.post(
+            reverse("api_v1:admin_menu_items"),
+            data={
+                "item_code": "BB-991",
+                "name": "Bad Price Brew",
+                "category": coffee_cat.id,
+                "price": "-10.00",
+                "description": "Invalid",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(bad_price.status_code, 400)
+
+        bad_img = self.admin_client.post(
+            reverse("api_v1:admin_menu_items"),
+            data={
+                "item_code": "BB-992",
+                "name": "Bad Image Brew",
+                "category": coffee_cat.id,
+                "price": "150.00",
+                "image_path": "../secret.png",
+                "description": "Invalid path",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(bad_img.status_code, 400)
+
+        # Create valid item
+        created = self.admin_client.post(
+            reverse("api_v1:admin_menu_items"),
+            data={
+                "item_code": "BB-601",
+                "name": "Biscoff Latte",
+                "category": coffee_cat.id,
+                "price": "260.00",
+                "image_path": "cafe/images/coffee-latte.jpg",
+                "description": "Caramelized biscuit espresso latte.",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(created.status_code, 201)
+        new_id = created.json()["id"]
+
+        # Delete unreferenced item works
+        del_ok = self.admin_client.delete(
+            reverse("api_v1:admin_menu_item_detail", args=[new_id]),
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(del_ok.status_code, 204)
+
+        # Update referenced item price & availability in admin session; verify historical OrderItem & separate public session
+        espresso = MenuItem.objects.get(item_code="BB-101")
+        order = Order.objects.create(
+            order_number="ORD-HIST-1",
+            customer=self.cust,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            subtotal_amount=Decimal("120.00"),
+            total_amount=Decimal("120.00"),
+        )
+        oi = OrderItem.objects.create(
+            order=order,
+            menu_item=espresso,
+            item_name_snapshot=espresso.name,
+            unit_price_snapshot=espresso.price,
+            quantity=1,
+        )
+
+        patch_resp = self.admin_client.patch(
+            reverse("api_v1:admin_menu_item_detail", args=[espresso.id]),
+            data={"price": "155.00", "is_available": False},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+
+        # Historical snapshot unchanged
+        oi.refresh_from_db()
+        self.assertEqual(oi.unit_price_snapshot, Decimal("120.00"))
+
+        # Separate public session sees updated price & availability immediately
+        pub_detail = self.public_client.get(reverse("api_v1:menu_item_detail", args=[espresso.id]))
+        self.assertEqual(pub_detail.status_code, 200)
+        self.assertEqual(pub_detail.json()["price"], "155.00")
+        self.assertFalse(pub_detail.json()["is_available"])
+
+        # Referenced item cannot be deleted (409 Conflict)
+        del_blocked = self.admin_client.delete(
+            reverse("api_v1:admin_menu_item_detail", args=[espresso.id]),
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(del_blocked.status_code, 409)
+        self.assertEqual(del_blocked.json()["error"]["code"], "referenced_menu_item")
+
+        # Category with items cannot be deleted (409 Conflict)
+        cat_blocked = self.admin_client.delete(
+            reverse("api_v1:admin_menu_category_detail", args=[coffee_cat.id]),
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(cat_blocked.status_code, 409)
+
+    @override_settings(DEBUG=False, ALLOWED_HOSTS=["localhost"])
+    def test_production_mode_flag_disables_demo_mode_in_templates(self):
+        resp = self.public_client.get(reverse("cafe:menu"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "window.BB_DEMO_MODE = false;")

@@ -1,0 +1,125 @@
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.validators import RegexValidator
+from django.templatetags.static import static
+from rest_framework import serializers
+
+from cafe.models import Customer, MenuCategory, MenuItem
+
+User = get_user_model()
+
+_PHONE_VALIDATOR = RegexValidator(
+    regex=r"^\+?\d{10,15}$",
+    message="Phone number must contain 10 to 15 digits (optional leading +).",
+)
+
+
+def normalize_email(email: str) -> str:
+    return (email or "").strip().lower()
+
+
+class CustomerRegisterSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=120)
+    email = serializers.EmailField(max_length=254)
+    phone_no = serializers.CharField(max_length=15, validators=[_PHONE_VALIDATOR])
+    address = serializers.CharField(max_length=255, required=False, default="Ahmedabad", allow_blank=True)
+    password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_email(self, value):
+        norm = normalize_email(value)
+        if User.objects.filter(username=norm).exists() or User.objects.filter(email__iexact=norm).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return norm
+
+    def validate_password(self, value):
+        validate_password(value)
+        return value
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True)
+
+    def validate_email(self, value):
+        return normalize_email(value)
+
+
+class CustomerProfileSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(source="user.email", read_only=True)
+
+    class Meta:
+        model = Customer
+        fields = ("customer_code", "full_name", "email", "phone_no", "address", "created_at")
+        read_only_fields = ("customer_code", "email", "created_at")
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_current_password(self, value):
+        user = self.context["request"].user
+        if not user.check_password(value):
+            raise serializers.ValidationError("Current password is incorrect.")
+        return value
+
+    def validate_new_password(self, value):
+        validate_password(value, user=self.context["request"].user)
+        return value
+
+
+class MenuCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MenuCategory
+        fields = ("id", "name", "slug", "display_order", "is_active")
+
+
+class MenuItemSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    category_slug = serializers.CharField(source="category.slug", read_only=True)
+    image_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MenuItem
+        fields = (
+            "id",
+            "item_code",
+            "name",
+            "description",
+            "price",
+            "image_path",
+            "image_url",
+            "is_available",
+            "category",
+            "category_name",
+            "category_slug",
+            "updated_at",
+        )
+        read_only_fields = ("updated_at",)
+
+    def get_image_url(self, obj):
+        path = obj.image_path or "cafe/images/coffee-cappuccino.jpg"
+        return static(path)
+
+    def validate_price(self, value):
+        if value is None or value <= 0:
+            raise serializers.ValidationError("Price must be greater than ₹0.")
+        return value
+
+    def validate_category(self, value):
+        if not value.is_active:
+            raise serializers.ValidationError("Selected category is inactive.")
+        return value
+
+    def validate_image_path(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            return "cafe/images/coffee-cappuccino.jpg"
+        if cleaned.startswith("images/"):
+            cleaned = "cafe/" + cleaned
+        if ".." in cleaned or "\\" in cleaned or "://" in cleaned or not cleaned.startswith("cafe/images/"):
+            raise serializers.ValidationError("Image path must be a safe path under cafe/images/.")
+        lower = cleaned.lower()
+        if not lower.endswith((".jpg", ".jpeg", ".png", ".webp")):
+            raise serializers.ValidationError("Image path must end with .jpg, .jpeg, .png, or .webp.")
+        return cleaned

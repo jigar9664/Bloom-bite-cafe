@@ -191,135 +191,21 @@
         <div class="heading_container heading_center">
           <h2>Our Menu</h2>
           <p>Quality beverages and bites with clear details and prices in &#8377;.</p>
-          <span class="dine_in_badge"><i class="fa fa-coffee" aria-hidden="true"></i> Dine-in &amp; in-cafe counter ordering only &middot; No home delivery</span>
+          <span class="dine_in_badge"><i class="fa fa-coffee" aria-hidden="true"></i> Live cafe menu &middot; Cart &amp; checkout are UI demo only</span>
         </div>
 
-        <ul class="filters_menu" aria-label="Filter menu by category">
+        <ul class="filters_menu" id="dynamicMenuFilters" aria-label="Filter menu by category">
           <li class="active" data-filter="*" role="button" tabindex="0" aria-pressed="true">All</li>
-          <li data-filter=".coffee" role="button" tabindex="0" aria-pressed="false">Coffee</li>
-          <li data-filter=".cold-coffee" role="button" tabindex="0" aria-pressed="false">Cold Coffee</li>
-          <li data-filter=".tea" role="button" tabindex="0" aria-pressed="false">Tea</li>
-          <li data-filter=".snacks" role="button" tabindex="0" aria-pressed="false">Snacks</li>
-          <li data-filter=".desserts" role="button" tabindex="0" aria-pressed="false">Desserts</li>
         </ul>
         <p class="menu_count_label" aria-live="polite"></p>
+        <div id="menuStateBox" class="text-center py-3 text-muted" role="status" aria-live="polite">Loading menu...</div>
 
         <div class="filters-content">
-          <div class="row grid">
-            <div class="col-6 menu-item-col coffee">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/coffee-espresso.jpg' %}" alt="Espresso" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Espresso</h5><span class="item_avail">Available</span></div>
-                  <p>Bold single shot pulled from freshly ground Indian Arabica beans with rich crema.</p>
-                  <div class="options"><h6>&#8377;120</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Espresso" data-price="120" aria-label="Buy Espresso now">Buy</button><a href="#" class="menu_demo_btn" data-item="Espresso" data-price="120" aria-label="Add Espresso to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col coffee">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/coffee-cappuccino.jpg' %}" alt="Cappuccino" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Cappuccino</h5><span class="item_avail">Available</span></div>
-                  <p>Equal parts espresso, steamed milk, and thick microfoam topped with latte art.</p>
-                  <div class="options"><h6>&#8377;180</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Cappuccino" data-price="180" aria-label="Buy Cappuccino now">Buy</button><a href="#" class="menu_demo_btn" data-item="Cappuccino" data-price="180" aria-label="Add Cappuccino to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col coffee">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/coffee-latte.jpg' %}" alt="Cafe Latte" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Cafe Latte</h5><span class="item_avail">Available</span></div>
-                  <p>Silky steamed milk poured over fresh espresso for a smooth, comforting classic.</p>
-                  <div class="options"><h6>&#8377;200</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Cafe Latte" data-price="200" aria-label="Buy Cafe Latte now">Buy</button><a href="#" class="menu_demo_btn" data-item="Cafe Latte" data-price="200" aria-label="Add Cafe Latte to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col coffee">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/coffee-mocha.jpg' %}" alt="Caramel Macchiato" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Caramel Macchiato</h5><span class="item_avail">Available</span></div>
-                  <p>Steamed milk layered with rich espresso and finished with golden caramel drizzle.</p>
-                  <div class="options"><h6>&#8377;230</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Caramel Macchiato" data-price="230" aria-label="Buy Caramel Macchiato now">Buy</button><a href="#" class="menu_demo_btn" data-item="Caramel Macchiato" data-price="230" aria-label="Add Caramel Macchiato to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col cold-coffee">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/cold-coffee.jpg' %}" alt="Classic Cold Coffee" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Classic Cold Coffee</h5><span class="item_avail">Available</span></div>
-                  <p>Chilled house espresso whipped with creamy milk over ice until smooth and frothy.</p>
-                  <div class="options"><h6>&#8377;180</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Classic Cold Coffee" data-price="180" aria-label="Buy Classic Cold Coffee now">Buy</button><a href="#" class="menu_demo_btn" data-item="Classic Cold Coffee" data-price="180" aria-label="Add Classic Cold Coffee to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col tea">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/tea-masala-chai.jpg' %}" alt="Masala Chai" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Masala Chai</h5><span class="item_avail">Available</span></div>
-                  <p>Assam tea slow-brewed with crushed green cardamom, ginger, cinnamon, and warm milk.</p>
-                  <div class="options"><h6>&#8377;110</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Masala Chai" data-price="110" aria-label="Buy Masala Chai now">Buy</button><a href="#" class="menu_demo_btn" data-item="Masala Chai" data-price="110" aria-label="Add Masala Chai to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col tea">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/tea-matcha.jpg' %}" alt="Matcha Latte" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Matcha Latte</h5><span class="item_avail">Available</span></div>
-                  <p>Smooth ceremonial matcha whisked into silky steamed milk with soft microfoam.</p>
-                  <div class="options"><h6>&#8377;240</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Matcha Latte" data-price="240" aria-label="Buy Matcha Latte now">Buy</button><a href="#" class="menu_demo_btn" data-item="Matcha Latte" data-price="240" aria-label="Add Matcha Latte to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col snacks">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/snack-sandwich.jpg' %}" alt="Grilled Sandwich" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Grilled Sandwich</h5><span class="item_avail">Available</span></div>
-                  <p>Toasted sourdough layered with garden veggies, melted cheese, and herb spread.</p>
-                  <div class="options"><h6>&#8377;190</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Grilled Sandwich" data-price="190" aria-label="Buy Grilled Sandwich now">Buy</button><a href="#" class="menu_demo_btn" data-item="Grilled Sandwich" data-price="190" aria-label="Add Grilled Sandwich to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col desserts">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/dessert-brownie.jpg' %}" alt="Chocolate Brownie" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Chocolate Brownie</h5><span class="item_avail">Available</span></div>
-                  <p>Warm, fudgy dark chocolate brownie with a crisp top and fine cocoa dusting.</p>
-                  <div class="options"><h6>&#8377;160</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Chocolate Brownie" data-price="160" aria-label="Buy Chocolate Brownie now">Buy</button><a href="#" class="menu_demo_btn" data-item="Chocolate Brownie" data-price="160" aria-label="Add Chocolate Brownie to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="col-6 menu-item-col desserts">
-              <div class="box">
-                <div class="img-box"><img src="{% static 'cafe/images/dessert-croissant.jpg' %}" alt="Chocolate Croissant" loading="lazy"></div>
-                <div class="detail-box">
-                  <div class="item_meta_row"><h5>Chocolate Croissant</h5><span class="item_avail">Available</span></div>
-                  <p>Flaky butter croissant baked golden and paired with rich dark chocolate ganache.</p>
-                  <div class="options"><h6>&#8377;180</h6><div class="option_actions"><button type="button" class="menu_buy_btn" data-item="Chocolate Croissant" data-price="180" aria-label="Buy Chocolate Croissant now">Buy</button><a href="#" class="menu_demo_btn" data-item="Chocolate Croissant" data-price="180" aria-label="Add Chocolate Croissant to cart"><i class="fa fa-shopping-cart" aria-hidden="true"></i></a></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <div class="row grid" id="dynamicMenuGrid" data-featured="true"></div>
         </div>
 
         <div class="btn-box">
-          <a href="{% url 'cafe:menu' %}">View All 30 Items</a>
+          <a href="{% url 'cafe:menu' %}">View Full Menu</a>
         </div>
       </div>
     </section>

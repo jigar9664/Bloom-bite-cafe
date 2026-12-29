@@ -1,0 +1,50 @@
+---
+description: Bloom & Bite Cafe architecture — Django project layout, MySQL schema, API v1 routes, templates, and static assets.
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Project Architecture — Bloom & Bite Café
+
+## 1. Repository & Project Structure
+
+```
+project/ (git root, .venv/, .gitignore)
+└── bloom_bite_project/
+    ├── manage.py
+    ├── requirements.txt          # Django 6.1.4, DRF 3.18.3, mysqlclient 2.3.2
+    ├── .env / .env.example       # Secret key, DEBUG, ALLOWED_HOSTS, MySQL creds
+    ├── db.sqlite3                # Preserved legacy SQLite backup (do not modify)
+    ├── config/
+    │   ├── settings.py           # MySQL (utf8mb4, InnoDB, strict mode), Asia/Kolkata, DRF, security
+    │   └── urls.py               # /admin/, /api/v1/, and cafe.urls
+    └── cafe/
+        ├── models.py             # 15 MySQL models + conflict/integrity validation
+        ├── admin.py              # Django Admin registrations
+        ├── context_processors.py # BB_DEMO_MODE flag
+        ├── views.py / urls.py    # 5 customer pages + /portal/login/ + 9 protected /portal/* pages
+        ├── tests.py              # 27 automated tests (test_bloom_bite)
+        ├── migrations/           # 0001_initial, 0002_alter_feedback_order
+        ├── management/commands/
+        │   ├── seed_cafe_data.py     # Idempotent seed (5 cats, 30 items, 6 tables, 4 packages)
+        │   └── create_cafe_admin.py  # Interactive CLI for active CafeAdmin creation
+        ├── api/
+        │   ├── exceptions.py     # Consistent JSON error envelope
+        │   ├── permissions.py    # IsCustomer, IsCafeAdmin
+        │   ├── serializers.py    # Auth, Profile, MenuCategory, MenuItem serializers
+        │   ├── views.py          # GET /api/v1/health/
+        │   ├── auth_views.py     # /api/v1/auth/* (CSRF, register, login, admin/login, logout, me, password-change)
+        │   ├── menu_views.py     # /api/v1/menu/* (public) & /api/v1/admin/menu/* (admin CRUD)
+        │   └── urls.py           # api_v1 namespace
+        ├── templates/cafe/
+        │   ├── base.html / home.html / menu.html / about.html / book.html / faq.html
+        │   └── admin_base.html / admin_login.html / admin_portal.html / admin_*.html (9 pages)
+        └── static/cafe/
+            ├── css/ (bootstrap.css, font-awesome.min.css, style.css, responsive.css)
+            ├── js/  (jquery-3.4.1.min.js, bootstrap.js, custom.js)
+            ├── images/
+            └── fonts/
+```
+
+## 2. Database Tables (MySQL `bloom_bite`)
+`cafe_admin`, `cafe_customer`, `cafe_menu_category`, `cafe_menu_item`, `cafe_table`, `cafe_cart`, `cafe_cart_item`, `cafe_order`, `cafe_order_item`, `cafe_payment`, `cafe_reservation`, `cafe_event_package`, `cafe_event_booking`, `cafe_feedback`, `cafe_notification` (+ `auth_user`).

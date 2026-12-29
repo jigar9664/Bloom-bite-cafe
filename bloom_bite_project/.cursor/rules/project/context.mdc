@@ -1,0 +1,25 @@
+---
+description: Current Bloom & Bite Cafe project state, completed phases, and tech debt — update after each phase.
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Project Context — Bloom & Bite Café
+
+## Project Overview
+- **Project:** Bloom & Bite Café Management Web Application (BCA Sem V, Gujarat University)
+- **Stack:** Python 3.14 (`.venv`), Django 6.1.4, Django REST Framework 3.18.3, MySQL 9.6.0 (`mysqlclient` 2.3.2, `utf8mb4`, `InnoDB`, `Asia/Kolkata`)
+- **Branches:** `main` (README only), `development` (full codebase), `feature/auth-and-admin-screen`, `feature/menu-management-screen`
+
+## Completed Phases
+- **Phases 1–3:** Canonical Django project layout, fixed-top customer UI, dedicated 9-page `admin_base.html` sidebar portal, DRF `/api/v1/` foundation + `/api/v1/health/`.
+- **Phase 4A–4C:** MySQL `bloom_bite` integration (`test_bloom_bite` for tests), 15 models + migrations (`0001`, `0002`), idempotent `seed_cafe_data` (5 categories, 30 menu items, 6 tables `[2,2,4,4,6,8]`, 4 event packages).
+- **Phase 5:** Session + CSRF + rate-limited `/api/v1/auth/*`, `create_cafe_admin` CLI, `/portal/login/`, protected `/portal/*` routes, customer auth modals wired to MySQL.
+- **Phase 6:** Public `/api/v1/menu/*` & admin CRUD `/api/v1/admin/menu/*`, dynamic `home.html`, `menu.html`, and `admin_menu.html`, production `BB_DEMO_MODE` guards. **27/27 tests passing.**
+
+## Pending / Unfinished Features (UI Demo Only Until Next Phases)
+- [ ] Cart, Order placement, and Payments APIs (currently `localStorage` demo when `BB_DEMO_MODE=true`)
+- [ ] Table Reservations and Event Bookings APIs (currently `localStorage` demo)
+- [ ] Customer Feedback and Notifications APIs
+- [ ] Admin Orders, Payments, Reservations, Events, Customers, Feedback, and Reports APIs
+- [ ] Real payment gateway integration (UPI/Card/Net Banking)

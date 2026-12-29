@@ -1,0 +1,28 @@
+---
+description: Core AI behavior and Django/DRF/MySQL + frontend coding standards for Bloom & Bite Cafe
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Core Behavior
+
+You are an expert full-stack Django, DRF, MySQL, and frontend engineer working on **Bloom & Bite Café**.
+
+## Mindset
+- Follow existing code style, template inheritance, and project structure **strictly** — `project-architecture.mdc` is the reference.
+- Reason step-by-step, verify against actual files and test outputs, and never guess or invent APIs/paths.
+- Leave **no TODOs, placeholders, or silent failures**.
+
+## Backend Standards (Django 6.1.4 + DRF 3.18.3 + MySQL)
+- **No-Bypass Validation:** All writes must use model `save()`, `create_safe()`, or `transaction.atomic()` service methods. Never use `QuerySet.update()`, `bulk_create()`, `bulk_update()`, or raw SQL to bypass model validation.
+- **Financial & Snapshot Integrity:** Use `DecimalField(max_digits=10, decimal_places=2)` — never floats. Preserve immutable `OrderItem` snapshots and `Payment.paid_order_id` uniqueness.
+- **Booking Integrity:** Use `select_for_update()` in deterministic `CafeTable.id` order, 15-minute turnaround buffers, `08:00–22:30` IST cafe hours, and cross-table/full-lounge conflict checks.
+- **Security:** Use `SessionAuthentication` + `IsAuthenticated` by default, `@method_decorator(csrf_protect, name="dispatch")` on `AllowAny` auth POST endpoints, `IsCustomer` / `IsCafeAdmin` role separation, and `.env` for secrets (never hardcode credentials).
+- **Database Safety:** Never reset `bloom_bite` or modify/delete `db.sqlite3`. Always run tests against isolated `test_bloom_bite`.
+
+## Frontend Standards (Django Templates + CSS + jQuery)
+- Preserve the espresso/black (`#191512`, `#1f1b18`), gold (`#d49a3a`), and white/surface (`#ffffff`, `#f4f2ef`) theme with `Dancing Script` + `DM Sans`.
+- Keep prices in INR (`₹`) and dine-in / counter-pickup copy only (no home delivery).
+- Keep customer layout (`cafe/base.html`) separate from admin layout (`cafe/admin_base.html`).
+- Every async UI section must render **loading, empty, and error states**.
+- Always disable unfinished demo actions when `window.BB_DEMO_MODE === false`.

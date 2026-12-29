@@ -1,5 +1,33 @@
 {
   "skills": {
+    "django-access-review": {
+      "commit": "6bc9c0e69772c3511c424a063e78f396566927dd",
+      "computedHash": "b705c11bf2cb4a55be0a7e04f130c29e1afaca022b5b6a505d11f42f90169430",
+      "skillPath": "skills/django-access-review/SKILL.md",
+      "source": "getsentry/skills",
+      "sourceType": "github"
+    },
+    "django-patterns": {
+      "commit": "b5aa19e15c8fd370319ea22f8d1104d42aa0af34",
+      "computedHash": "813575af295260cfe04c5690b15b4125fcec91db5bafb6730042692403f3161d",
+      "skillPath": "skills/django-patterns/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "django-security": {
+      "commit": "b5aa19e15c8fd370319ea22f8d1104d42aa0af34",
+      "computedHash": "c4fce4c844984e123d032522ffe261b85faf2330aa2fcdb2a23ec3273cffc504",
+      "skillPath": "skills/django-security/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "django-tdd": {
+      "commit": "b5aa19e15c8fd370319ea22f8d1104d42aa0af34",
+      "computedHash": "3f655e6035b29fe528a6bf4b705845ce7d44bc8957a5362a9df7562da1e561f5",
+      "skillPath": "skills/django-tdd/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
     "figma-design-to-code": {
       "commit": "e72fb1f3551281c6e044c1fc6fcdb7e70317ff1e",
       "computedHash": "4d0a156d25a538f771048d29dbbb571a3099bb02da8ce45b4e5bbc93dd36d8ab",
@@ -12,6 +40,13 @@
       "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
       "skillPath": "skills/frontend-design/SKILL.md",
       "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "mysql-patterns": {
+      "commit": "b5aa19e15c8fd370319ea22f8d1104d42aa0af34",
+      "computedHash": "7556fae8681a04fec2a4e5bc476933059bb4d01c6ea225914779869cdb41a00b",
+      "skillPath": "skills/mysql-patterns/SKILL.md",
+      "source": "affaan-m/ECC",
       "sourceType": "github"
     },
     "responsive-design": {

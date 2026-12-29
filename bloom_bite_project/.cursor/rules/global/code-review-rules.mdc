@@ -1,0 +1,29 @@
+---
+description: Strict production-level code review checklist for Bloom & Bite Cafe (Django, DRF, MySQL, Frontend). Attach when reviewing a branch or PR.
+alwaysApply: false
+---
+
+# Code Review Rules — Bloom & Bite Café
+
+You are acting as a Principal / Senior Full-Stack Engineer performing a strict code review on **Bloom & Bite Café**. Protect data integrity, security, and UI consistency.
+
+## 1. Branch & Scope Check
+- Compare against `development` (or the specified base branch).
+- Flag any unintended edits to `db.sqlite3`, `.env`, or unrelated frontend templates/styles.
+- Verify secrets are read from environment variables and `.env` is ignored by `.gitignore`.
+
+## 2. Django, DRF & Security
+- Confirm `SessionAuthentication` + CSRF protection on all state-changing endpoints (including `AllowAny` login/register POSTs).
+- Confirm strict `IsCustomer` vs `IsCafeAdmin` separation on `/api/v1/*` and `/portal/*`.
+- Confirm all customer queries are scoped to `request.user` (prevent IDOR).
+- Confirm consistent error envelopes via `custom_exception_handler` (`{"error": {"code", "status", "message", "details"}}`).
+
+## 3. MySQL & Business Integrity
+- Confirm no `QuerySet.update()`, `bulk_create()`, `bulk_update()`, or raw SQL bypasses model validation.
+- Confirm `Order` totals, `OrderItem` immutable snapshots, `Payment.paid_order_id` uniqueness, and `Feedback` one-per-completed-owned-order rules remain intact.
+- Confirm `Reservation` & `EventBooking` use `transaction.atomic()` + `select_for_update()` and respect capacity, `08:00–22:30` IST hours, 15-min buffer, and cancellation notice windows (`120` min / `1440` min).
+
+## 4. Frontend & QA
+- Confirm loading, empty, and error states on dynamic API views.
+- Confirm `window.BB_DEMO_MODE === false` blocks unfinished demo actions in production.
+- Confirm `python manage.py check`, `node --check cafe/static/cafe/js/custom.js`, and `python manage.py test cafe -v 2` all pass.

@@ -1361,6 +1361,11 @@
                 }
             }).catch(function (err) {
                 $btn.prop("disabled", false).text("Pay with Razorpay");
+                fetchCustomerOrders().then(function () {
+                    if ($("#bbAccountOverlay").hasClass("is-open")) {
+                        renderAccountModal();
+                    }
+                });
                 showToast((err && err.message) || "Unable to open Razorpay Checkout.");
             });
         });

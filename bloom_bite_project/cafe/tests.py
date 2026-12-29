@@ -1206,3 +1206,190 @@ class Phase7CartOrderPaymentTests(TestCase):
 
         # Notifications created for Customer A
         self.assertGreaterEqual(Notification.objects.filter(recipient=self.user_a).count(), 3)
+
+
+class RazorpayPaymentTests(TransactionTestCase):
+    """Phase 8 Razorpay Test Mode initiation, signature verification, failure & duplicate tests."""
+
+    def setUp(self):
+        self.cat = MenuCategory.objects.create(name="Coffee", slug="coffee", display_order=1, is_active=True)
+        self.item = MenuItem.objects.create(
+            category=self.cat,
+            name="Iced Latte",
+            price=Decimal("220.00"),
+            is_available=True,
+        )
+        self.table = CafeTable.objects.create(table_label="Table 10 (4 Seats)", capacity=4)
+
+        UserModel = get_user_model()
+        self.user_a = UserModel.objects.create_user(username="rzp_a", email="rzpa@example.com", password="Password123!")
+        self.cust_a = Customer.objects.create(
+            user=self.user_a, customer_code="RZP-CUST-A", full_name="Rzp Customer A", phone_no="9111111111"
+        )
+
+        self.user_b = UserModel.objects.create_user(username="rzp_b", email="rzpb@example.com", password="Password123!")
+        self.cust_b = Customer.objects.create(
+            user=self.user_b, customer_code="RZP-CUST-B", full_name="Rzp Customer B", phone_no="9222222222"
+        )
+
+        self.client_a = Client(enforce_csrf_checks=True)
+        self.client_b = Client(enforce_csrf_checks=True)
+        self.client_a.force_login(self.user_a)
+        self.client_b.force_login(self.user_b)
+
+    def _csrf(self, client):
+        client.get(reverse("api_v1:auth_csrf"))
+        return client.cookies["csrftoken"].value
+
+    def _create_online_order(self, payment_method="UPI"):
+        csrf_a = self._csrf(self.client_a)
+        self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.item.id, "quantity": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        resp = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": self.table.id,
+                "payment_method": payment_method,
+                "masked_details": "UPI (GPay: a@okaxis)",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(resp.status_code, 201)
+        return resp.json(), csrf_a
+
+    def test_razorpay_initiate_and_verify_signature(self):
+        import hashlib
+        import hmac
+        from unittest.mock import patch
+
+        order_data, csrf_a = self._create_online_order("UPI")
+        order_id = order_data["id"]
+        # Online order starts PENDING until Razorpay verification
+        self.assertEqual(order_data["payments"][0]["payment_status"], "PENDING")
+
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+            patch("razorpay.resources.Order.create", return_value={"id": "order_rzp_test_001"}) as mock_create,
+        ):
+            init_resp = self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": order_id},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(init_resp.status_code, 200)
+            init_json = init_resp.json()
+            self.assertEqual(init_json["key_id"], "rzp_test_unit_key")
+            self.assertEqual(init_json["razorpay_order_id"], "order_rzp_test_001")
+            self.assertEqual(init_json["amount_paise"], 44000)
+            self.assertEqual(init_json["currency"], "INR")
+            self.assertNotIn("unit_secret_12345", str(init_json))
+            mock_create.assert_called_once()
+
+            # Tampered signature must fail with 400 and mark FAILED
+            bad_sig_resp = self.client_a.post(
+                reverse("api_v1:razorpay_verify"),
+                data={
+                    "order_id": order_id,
+                    "razorpay_order_id": "order_rzp_test_001",
+                    "razorpay_payment_id": "pay_rzp_bad_001",
+                    "razorpay_signature": "tampered_signature_hex",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(bad_sig_resp.status_code, 400)
+            self.assertEqual(Payment.objects.get(order_id=order_id).payment_status, Payment.Status.FAILED)
+
+            # Valid HMAC-SHA256 signature must verify and mark PAID
+            msg = b"order_rzp_test_001|pay_rzp_ok_001"
+            valid_sig = hmac.new(b"unit_secret_12345", msg, hashlib.sha256).hexdigest()
+            ok_resp = self.client_a.post(
+                reverse("api_v1:razorpay_verify"),
+                data={
+                    "order_id": order_id,
+                    "razorpay_order_id": "order_rzp_test_001",
+                    "razorpay_payment_id": "pay_rzp_ok_001",
+                    "razorpay_signature": valid_sig,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(ok_resp.status_code, 200)
+            payment = Payment.objects.get(order_id=order_id)
+            self.assertEqual(payment.payment_status, Payment.Status.PAID)
+            self.assertEqual(payment.transaction_ref, "pay_rzp_ok_001")
+            self.assertEqual(payment.paid_order_id, order_id)
+
+            # Duplicate payment initiation or verification blocked with 409
+            dup_init = self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": order_id},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(dup_init.status_code, 409)
+
+            dup_verify = self.client_a.post(
+                reverse("api_v1:razorpay_verify"),
+                data={
+                    "order_id": order_id,
+                    "razorpay_order_id": "order_rzp_test_001",
+                    "razorpay_payment_id": "pay_rzp_ok_002",
+                    "razorpay_signature": valid_sig,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(dup_verify.status_code, 409)
+
+    def test_razorpay_cancel_ownership_and_cash_restriction(self):
+        from unittest.mock import patch
+
+        order_data, csrf_a = self._create_online_order("CARD")
+        order_id = order_data["id"]
+        csrf_b = self._csrf(self.client_b)
+
+        # Customer B cannot initiate payment for Customer A's order
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+        ):
+            unauth_init = self.client_b.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": order_id},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_b,
+            )
+            self.assertEqual(unauth_init.status_code, 404)
+
+        # Customer A cancels payment -> marked FAILED
+        fail_resp = self.client_a.post(
+            reverse("api_v1:razorpay_failure"),
+            data={"order_id": order_id, "reason": "Payment cancelled by customer"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(fail_resp.status_code, 200)
+        self.assertEqual(Payment.objects.get(order_id=order_id).payment_status, Payment.Status.FAILED)
+
+        # Cash-at-counter order cannot initiate Razorpay checkout
+        cash_order_data, csrf_a = self._create_online_order("CASH")
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+        ):
+            cash_init = self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": cash_order_data["id"]},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(cash_init.status_code, 400)

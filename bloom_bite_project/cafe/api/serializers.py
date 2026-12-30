@@ -4,7 +4,20 @@ from django.core.validators import RegexValidator
 from django.templatetags.static import static
 from rest_framework import serializers
 
-from cafe.models import CafeTable, Cart, CartItem, Customer, MenuCategory, MenuItem, Order, OrderItem, Payment
+from cafe.models import (
+    CafeTable,
+    Cart,
+    CartItem,
+    Customer,
+    EventBooking,
+    EventPackage,
+    MenuCategory,
+    MenuItem,
+    Order,
+    OrderItem,
+    Payment,
+    Reservation,
+)
 
 User = get_user_model()
 
@@ -267,3 +280,109 @@ class RazorpayFailureSerializer(serializers.Serializer):
 
 class RazorpayReconcileSerializer(serializers.Serializer):
     order_id = serializers.IntegerField(min_value=1)
+
+
+class EventPackageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EventPackage
+        fields = [
+            "id",
+            "name",
+            "price",
+            "max_guests",
+            "default_duration_minutes",
+            "is_full_lounge",
+            "description",
+        ]
+
+
+class ReservationSerializer(serializers.ModelSerializer):
+    table_label = serializers.CharField(source="table.table_label", read_only=True)
+    table_capacity = serializers.IntegerField(source="table.capacity", read_only=True)
+    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    customer_email = serializers.EmailField(source="customer.user.email", read_only=True)
+    can_cancel = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Reservation
+        fields = [
+            "id",
+            "reservation_code",
+            "customer_name",
+            "customer_email",
+            "table",
+            "table_label",
+            "table_capacity",
+            "reservation_date",
+            "start_time",
+            "duration_minutes",
+            "end_time",
+            "guest_count",
+            "special_request",
+            "status",
+            "can_cancel",
+            "created_at",
+        ]
+
+    def get_can_cancel(self, obj) -> bool:
+        return obj.can_cancel()
+
+
+class ReservationCreateSerializer(serializers.Serializer):
+    table_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    reservation_date = serializers.DateField()
+    start_time = serializers.TimeField()
+    duration_minutes = serializers.IntegerField(min_value=30, max_value=240, default=60)
+    guest_count = serializers.IntegerField(min_value=1, max_value=8)
+    special_request = serializers.CharField(max_length=400, required=False, allow_blank=True, default="")
+
+
+class EventBookingSerializer(serializers.ModelSerializer):
+    package_name = serializers.CharField(source="package.name", read_only=True)
+    is_full_lounge = serializers.BooleanField(source="package.is_full_lounge", read_only=True)
+    table_label = serializers.CharField(source="table.table_label", read_only=True, default="Full Lounge")
+    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    customer_email = serializers.EmailField(source="customer.user.email", read_only=True)
+    can_cancel = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EventBooking
+        fields = [
+            "id",
+            "booking_code",
+            "customer_name",
+            "customer_email",
+            "package",
+            "package_name",
+            "is_full_lounge",
+            "table",
+            "table_label",
+            "package_price_snapshot",
+            "event_type",
+            "event_date",
+            "start_time",
+            "duration_minutes",
+            "end_time",
+            "guest_count",
+            "special_request",
+            "booking_status",
+            "can_cancel",
+            "created_at",
+        ]
+
+    def get_can_cancel(self, obj) -> bool:
+        return obj.can_cancel()
+
+
+class EventBookingCreateSerializer(serializers.Serializer):
+    package_id = serializers.IntegerField(min_value=1)
+    table_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    event_type = serializers.CharField(max_length=50)
+    event_date = serializers.DateField()
+    start_time = serializers.TimeField()
+    guest_count = serializers.IntegerField(min_value=1, max_value=26)
+    special_request = serializers.CharField(max_length=400, required=False, allow_blank=True, default="")
+
+
+class AdminBookingStatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=Reservation.Status.choices)

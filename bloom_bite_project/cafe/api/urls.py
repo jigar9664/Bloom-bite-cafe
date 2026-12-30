@@ -36,6 +36,18 @@ from .payment_views import (
     RazorpayReconcileView,
     RazorpayVerifyView,
 )
+from .booking_views import (
+    AdminEventBookingDetailView,
+    AdminEventBookingListView,
+    AdminReservationDetailView,
+    AdminReservationListView,
+    CustomerEventBookingCancelView,
+    CustomerEventBookingListCreateView,
+    CustomerReservationCancelView,
+    CustomerReservationListCreateView,
+    PublicBookingAvailabilityView,
+    PublicEventPackageListView,
+)
 from .views import HealthCheckView
 
 app_name = "api_v1"
@@ -75,4 +87,15 @@ urlpatterns = [
     path("payments/razorpay/verify/", RazorpayVerifyView.as_view(), name="razorpay_verify"),
     path("payments/razorpay/failure/", RazorpayFailureView.as_view(), name="razorpay_failure"),
     path("payments/razorpay/reconcile/", RazorpayReconcileView.as_view(), name="razorpay_reconcile"),
+    # Table Reservations & Event Bookings
+    path("event-packages/", PublicEventPackageListView.as_view(), name="event_packages"),
+    path("bookings/availability/", PublicBookingAvailabilityView.as_view(), name="booking_availability"),
+    path("reservations/", CustomerReservationListCreateView.as_view(), name="reservations"),
+    path("reservations/<int:pk>/cancel/", CustomerReservationCancelView.as_view(), name="reservation_cancel"),
+    path("events/", CustomerEventBookingListCreateView.as_view(), name="events"),
+    path("events/<int:pk>/cancel/", CustomerEventBookingCancelView.as_view(), name="event_cancel"),
+    path("admin/reservations/", AdminReservationListView.as_view(), name="admin_reservations"),
+    path("admin/reservations/<int:pk>/", AdminReservationDetailView.as_view(), name="admin_reservation_detail"),
+    path("admin/events/", AdminEventBookingListView.as_view(), name="admin_events"),
+    path("admin/events/<int:pk>/", AdminEventBookingDetailView.as_view(), name="admin_event_detail"),
 ]

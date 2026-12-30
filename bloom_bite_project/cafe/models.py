@@ -132,6 +132,8 @@ class MenuItem(models.Model):
         validators=[MinValueValidator(Decimal("0.01"))],
     )
     image_path = models.CharField(max_length=255, blank=True)
+    cloudinary_url = models.URLField(max_length=500, blank=True, default="")
+    cloudinary_public_id = models.CharField(max_length=255, blank=True, default="")
     is_available = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

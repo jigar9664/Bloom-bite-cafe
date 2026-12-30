@@ -163,6 +163,7 @@ from django.utils import timezone
 from cafe.models import (
     Admin,
     CafeTable,
+    Coupon,
     Customer,
     EventBooking,
     EventPackage,
@@ -2228,3 +2229,289 @@ class Phase11AdminDashboardAndReportsTests(TransactionTestCase):
         self.assertIn("P11-CUST-A", csv_text)
         self.assertNotIn("p11a@example.com", csv_text)
         self.assertNotIn("9511111111", csv_text)
+
+
+class Phase11AMarkupAndCouponTests(TransactionTestCase):
+    """Phase 11A markup priority, coupon validation, Razorpay amount accuracy, concurrency, and admin permissions."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+        UserModel = get_user_model()
+        self.user_a = UserModel.objects.create_user(username="p11a_a", email="p11aa@example.com", password="Password123!")
+        self.cust_a = Customer.objects.create(
+            user=self.user_a, customer_code="P11A-CUST-A", full_name="Phase11A Customer A", phone_no="9611111111"
+        )
+        self.user_b = UserModel.objects.create_user(username="p11a_b", email="p11ab@example.com", password="Password123!")
+        self.cust_b = Customer.objects.create(
+            user=self.user_b, customer_code="P11A-CUST-B", full_name="Phase11A Customer B", phone_no="9622222222"
+        )
+        self.admin_user = UserModel.objects.create_user(
+            username="p11a_adm", email="p11aadm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=self.admin_user, employee_code="EMP-P11A-1", role_title="Manager", phone_no="9699999999", is_active=True
+        )
+
+        self.cat_coffee = MenuCategory.objects.get(slug="coffee")
+        self.cat_snacks = MenuCategory.objects.get(slug="cafe-snacks")
+        self.item_espresso = MenuItem.objects.filter(category=self.cat_coffee).first()
+        self.item_capp = MenuItem.objects.filter(category=self.cat_coffee).last()
+        self.item_snack = MenuItem.objects.filter(category=self.cat_snacks).first()
+
+        self.client_a = Client(enforce_csrf_checks=True)
+        self.client_b = Client(enforce_csrf_checks=True)
+        self.adm_client = Client(enforce_csrf_checks=True)
+        self.client_a.force_login(self.user_a)
+        self.client_b.force_login(self.user_b)
+        self.adm_client.force_login(self.admin_user)
+
+    def _csrf(self, client):
+        client.get(reverse("api_v1:auth_csrf"))
+        return client.cookies["csrftoken"].value
+
+    def test_markup_priority_coupons_razorpay_and_admin_routes(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.utils import timezone
+
+        csrf_adm = self._csrf(self.adm_client)
+        csrf_a = self._csrf(self.client_a)
+
+        # Permissions: customer blocked from admin promo pages & APIs
+        self.assertEqual(self.client_a.get(reverse("cafe:admin_markups")).status_code, 403)
+        self.assertEqual(self.client_a.get(reverse("cafe:admin_coupons")).status_code, 403)
+        self.assertEqual(self.client_a.get(reverse("api_v1:admin_markups")).status_code, 403)
+        self.assertEqual(self.client_a.get(reverse("api_v1:admin_coupons")).status_code, 403)
+        self.assertEqual(self.adm_client.get(reverse("cafe:admin_markups")).status_code, 200)
+        self.assertEqual(self.adm_client.get(reverse("cafe:admin_coupons")).status_code, 200)
+
+        # 1. Create Global (+10%), Category Coffee (+20%), and Item Espresso (+30%) markups
+        self.assertEqual(
+            self.adm_client.post(
+                reverse("api_v1:admin_markups"),
+                data={"name": "Global 10", "scope": "GLOBAL", "percentage": "10.00", "is_active": True},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.adm_client.post(
+                reverse("api_v1:admin_markups"),
+                data={
+                    "name": "Coffee 20",
+                    "scope": "CATEGORY",
+                    "category": self.cat_coffee.id,
+                    "percentage": "20.00",
+                    "is_active": True,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.adm_client.post(
+                reverse("api_v1:admin_markups"),
+                data={
+                    "name": "Espresso 30",
+                    "scope": "ITEM",
+                    "menu_item": self.item_espresso.id,
+                    "percentage": "30.00",
+                    "is_active": True,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            201,
+        )
+
+        # Verify Item > Category > Global priority without stacking
+        pub_items = {it["id"]: it for it in self.client_a.get(reverse("api_v1:menu_items")).json()}
+        self.assertEqual(pub_items[self.item_espresso.id]["markup_percentage"], "30.00")
+        self.assertEqual(pub_items[self.item_capp.id]["markup_percentage"], "20.00")
+        self.assertEqual(pub_items[self.item_snack.id]["markup_percentage"], "10.00")
+
+        # 2. Add Espresso (base 120 + 30% = 156.00) to cart & test coupons
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:cart_item_add"),
+                data={"menu_item_id": self.item_espresso.id, "quantity": 1},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            201,
+        )
+        cart_data = self.client_a.get(reverse("api_v1:cart")).json()
+        expected_selling = (self.item_espresso.price * Decimal("1.30")).quantize(Decimal("0.01"))
+        self.assertEqual(cart_data["subtotal_amount"], f"{expected_selling:.2f}")
+
+        now = timezone.now()
+        # Expired coupon rejected
+        self.adm_client.post(
+            reverse("api_v1:admin_coupons"),
+            data={
+                "code": "OLD10",
+                "discount_type": "PERCENT",
+                "discount_value": "10.00",
+                "scope": "ALL",
+                "valid_from": (now - timedelta(days=5)).isoformat(),
+                "valid_until": (now - timedelta(days=1)).isoformat(),
+                "per_customer_limit": 1,
+                "is_active": True,
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:coupon_apply"),
+                data={"coupon_code": "OLD10"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            400,
+        )
+
+        # Valid 20% Coffee-category coupon with max discount ₹30.00
+        self.assertEqual(
+            self.adm_client.post(
+                reverse("api_v1:admin_coupons"),
+                data={
+                    "code": "COFFEE20",
+                    "discount_type": "PERCENT",
+                    "discount_value": "20.00",
+                    "min_order_amount": "100.00",
+                    "max_discount_amount": "30.00",
+                    "scope": "CATEGORY",
+                    "category_ids": [self.cat_coffee.id],
+                    "valid_from": (now - timedelta(hours=1)).isoformat(),
+                    "valid_until": (now + timedelta(days=2)).isoformat(),
+                    "per_customer_limit": 1,
+                    "is_active": True,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            201,
+        )
+        prev = self.client_a.post(
+            reverse("api_v1:coupon_apply"),
+            data={"coupon_code": "COFFEE20"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(prev.status_code, 200)
+        # 20% of 156.00 = 31.20 -> capped at 30.00 => final 126.00
+        self.assertEqual(prev.json()["discount_amount"], "30.00")
+        expected_final = expected_selling - Decimal("30.00")
+        self.assertEqual(prev.json()["total_amount"], f"{expected_final:.2f}")
+
+        # Checkout with COFFEE20 via UPI & verify Razorpay receives exact final payable amount
+        co = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "COUNTER_PICKUP", "payment_method": "UPI", "coupon_code": "COFFEE20"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(co.status_code, 201)
+        order_json = co.json()
+        self.assertEqual(order_json["coupon_code_snapshot"], "COFFEE20")
+        self.assertEqual(order_json["discount_amount"], "30.00")
+        self.assertEqual(order_json["total_amount"], f"{expected_final:.2f}")
+        self.assertEqual(order_json["items"][0]["base_price_snapshot"], f"{self.item_espresso.price:.2f}")
+        self.assertEqual(order_json["items"][0]["markup_percentage_snapshot"], "30.00")
+
+        with (
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_ID", "rzp_test_unit_key"),
+            patch("cafe.api.payment_views.settings.RAZORPAY_KEY_SECRET", "unit_secret_12345"),
+            patch("razorpay.resources.Order.create", return_value={"id": "order_rzp_promo_1"}),
+        ):
+            init_resp = self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": order_json["id"]},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            )
+            self.assertEqual(init_resp.status_code, 200)
+            self.assertEqual(init_resp.json()["amount_paise"], int(expected_final * 100))
+
+        # Per-customer limit blocks second order with COFFEE20
+        self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.item_espresso.id, "quantity": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        dup_co = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "COUNTER_PICKUP", "payment_method": "CASH", "coupon_code": "COFFEE20"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(dup_co.status_code, 400)
+
+        # Admin cancels first order -> CouponRedemption released -> Customer A can reuse COFFEE20
+        self.assertEqual(
+            self.adm_client.patch(
+                reverse("api_v1:admin_order_detail", args=[order_json["id"]]),
+                data={"order_status": "CANCELLED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            200,
+        )
+        retry_co = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "COUNTER_PICKUP", "payment_method": "CASH", "coupon_code": "COFFEE20"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(retry_co.status_code, 201)
+
+    def test_concurrent_coupon_redemption_respects_total_usage_limit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import timedelta
+        from django.db import connections
+        from django.utils import timezone
+
+        now = timezone.now()
+        Coupon.objects.create(
+            code="ONCEONLY",
+            discount_type=Coupon.DiscountType.FIXED,
+            discount_value=Decimal("25.00"),
+            scope=Coupon.Scope.ALL,
+            valid_from=now - timedelta(hours=1),
+            valid_until=now + timedelta(days=1),
+            total_usage_limit=1,
+            per_customer_limit=1,
+            is_active=True,
+        )
+        for c in (self.client_a, self.client_b):
+            csrf = self._csrf(c)
+            c.post(
+                reverse("api_v1:cart_item_add"),
+                data={"menu_item_id": self.item_espresso.id, "quantity": 1},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+
+        def checkout_user(user):
+            connections.close_all()
+            cl = Client(enforce_csrf_checks=True)
+            cl.force_login(user)
+            cl.get(reverse("api_v1:auth_csrf"))
+            csrf = cl.cookies["csrftoken"].value
+            resp = cl.post(
+                reverse("api_v1:orders"),
+                data={"service_type": "COUNTER_PICKUP", "payment_method": "CASH", "coupon_code": "ONCEONLY"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            connections.close_all()
+            return resp.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(checkout_user, [self.user_a, self.user_b]))
+
+        self.assertEqual(sorted(results), [201, 400])

@@ -6,7 +6,11 @@
   <div class="admin_page_header">
     <div>
       <h1>Admin Dashboard</h1>
-      <p>Overview of cafe orders, revenue, bookings, and guest feedback.</p>
+      <p>Live MySQL overview of revenue, orders, bookings, discounts, and guest feedback (IST).</p>
+    </div>
+    <div class="d-flex flex-wrap" style="gap:8px;">
+      <a href="{% url 'cafe:admin_orders' %}" class="admin_action_btn">Manage Orders</a>
+      <a href="{% url 'cafe:admin_reports' %}" class="bb_btn_primary btn-sm">Open Reports</a>
     </div>
   </div>
 
@@ -35,12 +39,29 @@
       <p>Average Rating</p>
       <h3 id="statAvgRating">0.0 / 5</h3>
     </div>
+    <div class="admin_stat_card">
+      <p>Coupon Discounts (&#8377;)</p>
+      <h3 id="statCouponDiscounts">&#8377;0</h3>
+    </div>
+    <div class="admin_stat_card" title="Historical price markup snapshot (not net profit)">
+      <p>Menu Markup Snapshot (&#8377;)</p>
+      <h3 id="statMarkupAmount">&#8377;0</h3>
+    </div>
   </div>
   <p class="text-muted mb-3" style="font-size:13px;">
     <strong>Verified Collected Revenue:</strong> <span id="statTotalRevenue">&#8377;0</span> &middot;
     <strong>Pending Payments:</strong> <span id="statPendingPayments">0 (&#8377;0)</span> &middot;
-    <strong>Refunded:</strong> <span id="statRefundedTotal">&#8377;0</span>
+    <strong>Refunded:</strong> <span id="statRefundedTotal">&#8377;0</span> &middot;
+    <strong>Zero-Value (Free) Orders:</strong> <span id="statZeroValueOrders">0</span>
   </p>
+
+  <div class="bb_record_card mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <h2 style="font-size:1.35rem;margin:0;">7-Day Paid Sales Trend (IST)</h2>
+      <a href="{% url 'cafe:admin_reports' %}" class="admin_action_btn">Full Analytics</a>
+    </div>
+    <div id="adminDashboardSalesChart" class="bb_sales_chart"></div>
+  </div>
 
   <div class="row">
     <div class="col-lg-7 mb-3">
@@ -65,8 +86,8 @@
 
     <div class="col-lg-5 mb-3">
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <h2 style="font-size:1.55rem;margin:0;">Recent Bookings</h2>
-        <a href="{% url 'cafe:admin_events' %}" class="admin_action_btn">View All</a>
+        <h2 style="font-size:1.55rem;margin:0;">Upcoming Bookings</h2>
+        <a href="{% url 'cafe:admin_reservations' %}" class="admin_action_btn">Reservations</a>
       </div>
       <div class="data_table_wrap">
         <table class="admin_table" style="min-width:420px;">
@@ -74,11 +95,11 @@
             <tr>
               <th>ID</th>
               <th>Guest</th>
-              <th>Type</th>
+              <th>Schedule</th>
               <th>Status</th>
             </tr>
           </thead>
-          <tbody id="adminRecentBookingsTbody"></tbody>
+          <tbody id="adminUpcomingBookingsTbody"></tbody>
         </table>
       </div>
     </div>

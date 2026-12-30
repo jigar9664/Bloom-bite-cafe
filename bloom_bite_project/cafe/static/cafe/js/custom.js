@@ -682,7 +682,7 @@
                         '      <p>' + esc(it.description) + '</p>' +
                         '      <div class="options"><h6>' + priceText + '</h6>' +
                         '        <div class="option_actions">' +
-                        '          <button type="button" class="menu_buy_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceVal + '" aria-label="Buy ' + esc(it.name) + ' now"' + disabledAttrs + '>Buy</button>' +
+                        '          <button type="button" class="menu_buy_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceVal + '" aria-label="Order ' + esc(it.name) + ' now"' + disabledAttrs + '>Order</button>' +
                         '          <a href="#" class="menu_demo_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceVal + '" aria-label="Add ' + esc(it.name) + ' to cart"' + disabledAttrs + '><i class="fa fa-shopping-cart" aria-hidden="true"></i></a>' +
                         '        </div>' +
                         '      </div>' +
@@ -997,6 +997,31 @@
 
     var admCustPage = 1;
 
+    function renderSalesChart($target, series, maxBars) {
+        if (!$target.length) {
+            return;
+        }
+        var list = series || [];
+        if (!list.length) {
+            $target.html('<p class="text-muted mb-0">No sales data in selected range.</p>');
+            return;
+        }
+        var maxRev = list.reduce(function (m, row) {
+            var v = Number(row.revenue || 0);
+            return v > m ? v : m;
+        }, 0);
+        var displaySeries = list.slice(-(maxBars || 14));
+        $target.html(displaySeries.map(function (pt) {
+            var rev = Number(pt.revenue || 0);
+            var h = maxRev > 0 ? Math.max(6, Math.round((rev / maxRev) * 110)) : 6;
+            var lbl = (pt.date || "").slice(5);
+            return '<div class="bb_chart_col" title="' + esc(pt.date) + ': ' + formatINR(rev) + ' (' + pt.orders_count + ' orders)">' +
+                '<div class="bb_chart_bar" style="height:' + h + 'px;"></div>' +
+                '<span class="bb_chart_label">' + esc(lbl) + '</span>' +
+                '</div>';
+        }).join(""));
+    }
+
     function loadAdminDashboardPortal() {
         return apiRequest("GET", "/api/v1/admin/dashboard/")
             .then(function (d) {
@@ -1009,19 +1034,40 @@
                 $("#statUpcomingBookings").text(d.upcoming_bookings);
                 $("#statTotalCustomers").text(d.total_customers);
                 $("#statAvgRating").text(Number(d.average_rating || 0).toFixed(1) + " / 5");
+                $("#statCouponDiscounts").text(formatINR(d.total_coupon_discounts || 0));
+                $("#statMarkupAmount").text(formatINR(d.total_markup_amount || 0));
+                $("#statZeroValueOrders").text(d.zero_value_orders_count || 0);
+
+                renderSalesChart($("#adminDashboardSalesChart"), d.daily_sales || [], 7);
 
                 if ($("#adminRecentOrdersTbody").length) {
                     var rOrders = d.recent_orders || [];
                     $("#adminRecentOrdersTbody").html(
                         rOrders.length ? rOrders.map(function (ord) {
+                            var freeBadge = ord.is_zero_value ? ' <span class="badge badge-success">Free</span>' : "";
                             return '' +
                                 '<tr>' +
                                 '  <td><strong>' + esc(ord.order_number) + '</strong></td>' +
                                 '  <td>' + esc(ord.customer_name) + '</td>' +
-                                '  <td>' + formatINR(ord.total_amount) + '</td>' +
+                                '  <td>' + formatINR(ord.total_amount) + freeBadge + '</td>' +
                                 '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
                                 '</tr>';
                         }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No orders yet.</td></tr>'
+                    );
+                }
+
+                var upcomingList = d.upcoming_bookings_list || d.recent_bookings || [];
+                if ($("#adminUpcomingBookingsTbody").length) {
+                    $("#adminUpcomingBookingsTbody").html(
+                        upcomingList.length ? upcomingList.map(function (b) {
+                            return '' +
+                                '<tr>' +
+                                '  <td><strong>' + esc(b.code) + '</strong><br><small class="text-muted">' + esc(b.kind) + '</small></td>' +
+                                '  <td>' + esc(b.customer_name) + '</td>' +
+                                '  <td>' + esc(b.date) + (b.time ? '<br><small class="text-muted">' + esc(b.time) + '</small>' : '') + '</td>' +
+                                '  <td><span class="status_badge ' + statusClass(b.status) + '">' + esc(b.status) + '</span></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No upcoming bookings.</td></tr>'
                     );
                 }
 
@@ -1077,7 +1123,115 @@
             });
     }
 
-    function buildReportQueryString() {
+    var admRepType = "overview";
+    var admRepPage = 1;
+
+    var REPORT_META = {
+        orders: {
+            title: "Orders Report",
+            sorts: [["", "Newest First"], ["total_desc", "Total High → Low"], ["total_asc", "Total Low → High"], ["discount_desc", "Discount High → Low"]],
+            headers: ["Order #", "Customer", "Service", "Status", "Payment", "Subtotal", "Markup", "Discount", "Total", "Date (IST)"]
+        },
+        payments: {
+            title: "Payments Report",
+            sorts: [["", "Newest First"], ["amount_desc", "Amount High → Low"], ["amount_asc", "Amount Low → High"]],
+            headers: ["Order #", "Customer", "Method", "Status", "Amount", "Gateway Ref", "Created (IST)", "Paid (IST)"]
+        },
+        menu: {
+            title: "Menu Performance Report (Historical Snapshots)",
+            sorts: [["", "Qty Sold High → Low"], ["revenue_desc", "Revenue High → Low"], ["name_asc", "Name A → Z"]],
+            headers: ["Item", "Category", "Qty Sold", "Base Total", "Markup Total", "Selling Total"]
+        },
+        markups: {
+            title: "Markup Snapshot Report (Not Net Profit)",
+            sorts: [["", "Newest First"], ["markup_desc", "Markup High → Low"], ["markup_asc", "Markup Low → High"]],
+            headers: ["Order #", "Item", "Qty", "Base Amt", "Markup %", "Markup Amt", "Selling Amt", "Date (IST)"]
+        },
+        coupons: {
+            title: "Coupon Redemption Report",
+            sorts: [["", "Newest Coupons"], ["discount_desc", "Discount Given High → Low"], ["uses_desc", "Most Redeemed"]],
+            headers: ["Code", "Title", "Type", "Value", "Applied", "Released", "Discount Given", "Net Orders", "Active"]
+        },
+        customers: {
+            title: "Customer Activity Report",
+            sorts: [["", "Paid Spend High → Low"], ["orders_desc", "Most Orders"], ["name_asc", "Name A → Z"]],
+            headers: ["Customer Code", "Name", "Orders", "Bookings", "Discounts", "Paid Spend"]
+        },
+        bookings: {
+            title: "Reservations & Event Bookings Report",
+            sorts: [["", "Date Newest → Oldest"], ["date_asc", "Date Oldest → Newest"], ["status_asc", "Status A → Z"]],
+            headers: ["Code", "Type", "Guest", "Details", "Date", "Time", "Status"]
+        },
+        feedback: {
+            title: "Customer Feedback Report",
+            sorts: [["", "Newest First"], ["rating_desc", "Rating High → Low"], ["rating_asc", "Rating Low → High"]],
+            headers: ["Order #", "Customer Code", "Rating", "Published", "Comment", "Date (IST)"]
+        }
+    };
+
+    function syncReportSortOptions(type) {
+        var $sort = $("#admRepSort");
+        if (!$sort.length || !REPORT_META[type]) {
+            return;
+        }
+        var current = $sort.val() || "";
+        var opts = REPORT_META[type].sorts || [];
+        var validVals = opts.map(function (o) { return o[0]; });
+        $sort.html(opts.map(function (o) {
+            return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>';
+        }).join(""));
+        $sort.val(validVals.indexOf(current) >= 0 ? current : "");
+    }
+
+    function renderReportDetailSection(type, sec) {
+        var meta = REPORT_META[type];
+        if (!meta || !sec) {
+            return;
+        }
+        $("#repDetailTitle").text(meta.title);
+        $("#adminReportDetailThead").html(
+            "<tr>" + meta.headers.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") + "</tr>"
+        );
+        var rows = sec.results || [];
+        var colSpan = meta.headers.length;
+        var html = "";
+        if (!rows.length) {
+            html = '<tr><td colspan="' + colSpan + '" class="text-muted text-center py-3">No matching records in selected range.</td></tr>';
+        } else {
+            html = rows.map(function (r) {
+                if (type === "orders") {
+                    var freeTag = r.is_zero_value ? ' <span class="badge badge-success">Free</span>' : "";
+                    return "<tr><td><strong>" + esc(r.order_number) + "</strong></td><td>" + esc(r.customer_code) + " (" + esc(r.customer_name) + ")</td><td>" + esc(r.service_type) + '</td><td><span class="status_badge ' + statusClass(r.order_status) + '">' + esc(r.order_status) + "</span></td><td>" + esc(r.payment_status) + "</td><td>" + formatINR(r.subtotal_amount) + "</td><td>" + formatINR(r.markup_amount) + "</td><td>" + formatINR(r.discount_amount) + " (" + esc(r.coupon_code) + ")</td><td><strong>" + formatINR(r.total_amount) + "</strong>" + freeTag + "</td><td>" + esc(r.created_at_ist) + "</td></tr>";
+                }
+                if (type === "payments") {
+                    return "<tr><td><strong>" + esc(r.order_number) + "</strong></td><td>" + esc(r.customer_code) + "</td><td>" + esc(r.payment_method) + '</td><td><span class="status_badge ' + statusClass(r.payment_status) + '">' + esc(r.payment_status) + "</span></td><td>" + formatINR(r.amount) + "</td><td>" + esc(r.gateway_ref) + "</td><td>" + esc(r.created_at_ist) + "</td><td>" + esc(r.paid_at_ist) + "</td></tr>";
+                }
+                if (type === "menu") {
+                    return "<tr><td><strong>" + esc(r.item_name) + "</strong></td><td>" + esc(r.category) + "</td><td>" + esc(r.quantity_sold) + "</td><td>" + formatINR(r.base_total) + "</td><td>" + formatINR(r.markup_total) + "</td><td><strong>" + formatINR(r.selling_total) + "</strong></td></tr>";
+                }
+                if (type === "markups") {
+                    return "<tr><td><strong>" + esc(r.order_number) + "</strong></td><td>" + esc(r.item_name) + "</td><td>" + esc(r.quantity) + "</td><td>" + formatINR(r.base_amount) + "</td><td>" + esc(r.markup_percentage) + "%</td><td><strong>" + formatINR(r.markup_amount) + "</strong></td><td>" + formatINR(r.selling_amount) + "</td><td>" + esc(r.created_at_ist) + "</td></tr>";
+                }
+                if (type === "coupons") {
+                    var valLbl = r.discount_type === "PERCENT" ? (esc(r.discount_value) + "%") : formatINR(r.discount_value);
+                    return "<tr><td><strong>" + esc(r.code) + "</strong></td><td>" + esc(r.title) + "</td><td>" + esc(r.discount_type) + "</td><td>" + valLbl + "</td><td>" + esc(r.applied_count) + "</td><td>" + esc(r.released_count) + "</td><td><strong>" + formatINR(r.total_discount_given) + "</strong></td><td>" + formatINR(r.net_orders_total) + "</td><td>" + (r.is_active ? "Yes" : "No") + "</td></tr>";
+                }
+                if (type === "customers") {
+                    return "<tr><td><strong>" + esc(r.customer_code) + "</strong></td><td>" + esc(r.full_name) + "</td><td>" + esc(r.orders_count) + "</td><td>" + esc(r.bookings_count) + "</td><td>" + formatINR(r.discounts_received) + "</td><td><strong>" + formatINR(r.paid_spend) + "</strong></td></tr>";
+                }
+                if (type === "bookings") {
+                    return "<tr><td><strong>" + esc(r.code) + "</strong></td><td>" + esc(r.booking_type) + "</td><td>" + esc(r.customer_name) + " (" + esc(r.customer_code) + ")</td><td>" + esc(r.details) + "</td><td>" + esc(r.date) + "</td><td>" + esc(r.time) + '</td><td><span class="status_badge ' + statusClass(r.status) + '">' + esc(r.status) + "</span></td></tr>";
+                }
+                return "<tr><td><strong>" + esc(r.order_number) + "</strong></td><td>" + esc(r.customer_code) + "</td><td>" + esc(r.rating) + " / 5</td><td>" + (r.is_published ? "Published" : "Hidden") + "</td><td>" + esc(r.comment) + "</td><td>" + esc(r.created_at_ist) + "</td></tr>";
+            }).join("");
+        }
+        $("#adminReportDetailTbody").html(html);
+        $("#admRepPageInfo").text("Page " + (sec.page || 1) + " of " + (sec.total_pages || 1) + " (" + (sec.count || 0) + " records)");
+        $("#admRepPrevBtn").prop("disabled", !sec.has_previous);
+        $("#admRepNextBtn").prop("disabled", !sec.has_next);
+    }
+
+    function buildReportQueryString(includeTabParams) {
         var period = $("#admRepPeriod").val() || "monthly";
         var qs = "period=" + encodeURIComponent(period);
         if (period === "custom") {
@@ -1086,62 +1240,62 @@
             if (s) { qs += "&start_date=" + encodeURIComponent(s); }
             if (e) { qs += "&end_date=" + encodeURIComponent(e); }
         }
+        if (includeTabParams !== false) {
+            qs += "&report_type=" + encodeURIComponent(admRepType || "overview");
+            var search = $.trim($("#admRepSearch").val() || "");
+            if (search) { qs += "&search=" + encodeURIComponent(search); }
+            var sortVal = $("#admRepSort").val() || "";
+            if (sortVal) { qs += "&sort=" + encodeURIComponent(sortVal); }
+            qs += "&page=" + encodeURIComponent(admRepPage || 1) + "&page_size=10";
+        }
         return qs;
     }
 
-    function loadAdminReportsPortal() {
-        return apiRequest("GET", "/api/v1/admin/reports/?" + buildReportQueryString())
+    function loadAdminReportsPortal(page) {
+        admRepPage = page || 1;
+        return apiRequest("GET", "/api/v1/admin/reports/?" + buildReportQueryString(true))
             .then(function (rep) {
                 var s = rep.summary || {};
                 $("#repCollectedRevenue").text(formatINR(s.collected_revenue));
+                $("#repCompletedSales").text(formatINR(s.completed_sales_amount));
                 $("#repTotalOrders").text(s.total_orders || 0);
                 $("#repPendingAmount").text(formatINR(s.pending_payments_amount));
                 $("#repRefundedAmount").text(formatINR(s.refunded_amount));
+                $("#repCouponDiscounts").text(formatINR(s.total_coupon_discounts));
+                $("#repMarkupAmount").text(formatINR(s.total_markup_amount));
+                $("#repZeroValueOrders").text(s.zero_value_orders_count || 0);
                 $("#repRangeLabel").text((rep.start_date || "") + " to " + (rep.end_date || "") + " (IST)");
 
-                var series = rep.daily_sales || [];
-                var maxRev = series.reduce(function (m, row) {
-                    var v = Number(row.revenue || 0);
-                    return v > m ? v : m;
-                }, 0);
-                var $chart = $("#adminSalesChart");
-                if ($chart.length) {
-                    if (!series.length) {
-                        $chart.html('<p class="text-muted mb-0">No sales data in selected range.</p>');
-                    } else {
-                        var displaySeries = series.slice(-14);
-                        $chart.html(displaySeries.map(function (pt) {
-                            var rev = Number(pt.revenue || 0);
-                            var h = maxRev > 0 ? Math.max(6, Math.round((rev / maxRev) * 110)) : 6;
-                            var lbl = (pt.date || "").slice(5);
-                            return '<div class="bb_chart_col" title="' + esc(pt.date) + ': ' + formatINR(rev) + ' (' + pt.orders_count + ' orders)">' +
-                                '<div class="bb_chart_bar" style="height:' + h + 'px;"></div>' +
-                                '<span class="bb_chart_label">' + esc(lbl) + '</span>' +
-                                '</div>';
-                        }).join(""));
-                    }
+                if (admRepType === "overview") {
+                    $("#repOverviewSection").show();
+                    $("#repDetailSection").hide();
+                    renderSalesChart($("#adminSalesChart"), rep.daily_sales || [], 14);
+
+                    var pop = rep.popular_items || [];
+                    $("#adminReportPopularTbody").html(
+                        pop.length ? pop.map(function (it) {
+                            return '<tr><td><strong>' + esc(it.item_name) + '</strong></td><td>' + esc(it.quantity_sold) + '</td><td>' + formatINR(it.revenue) + '</td></tr>';
+                        }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No paid item sales in this range.</td></tr>'
+                    );
+
+                    var payRows = rep.payment_breakdown || [];
+                    $("#adminReportPaymentsTbody").html(
+                        payRows.length ? payRows.map(function (p) {
+                            return '<tr><td><strong>' + esc(p.label) + '</strong></td><td>' + formatINR(p.paid_amount) + ' (' + p.paid_count + ')</td><td>' + formatINR(p.pending_amount) + '</td><td>' + formatINR(p.refunded_amount) + '</td></tr>';
+                        }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No payment records.</td></tr>'
+                    );
+
+                    var cats = rep.category_breakdown || [];
+                    $("#adminReportCategoriesTbody").html(
+                        cats.length ? cats.map(function (c) {
+                            return '<tr><td><strong>' + esc(c.name) + '</strong></td><td>' + esc(c.total_items) + '</td><td>' + esc(c.available_items) + '</td></tr>';
+                        }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No categories yet.</td></tr>'
+                    );
+                } else {
+                    $("#repOverviewSection").hide();
+                    $("#repDetailSection").show();
+                    renderReportDetailSection(admRepType, rep.report_section);
                 }
-
-                var pop = rep.popular_items || [];
-                $("#adminReportPopularTbody").html(
-                    pop.length ? pop.map(function (it) {
-                        return '<tr><td><strong>' + esc(it.item_name) + '</strong></td><td>' + esc(it.quantity_sold) + '</td><td>' + formatINR(it.revenue) + '</td></tr>';
-                    }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No paid item sales in this range.</td></tr>'
-                );
-
-                var payRows = rep.payment_breakdown || [];
-                $("#adminReportPaymentsTbody").html(
-                    payRows.length ? payRows.map(function (p) {
-                        return '<tr><td><strong>' + esc(p.label) + '</strong></td><td>' + formatINR(p.paid_amount) + ' (' + p.paid_count + ')</td><td>' + formatINR(p.pending_amount) + '</td><td>' + formatINR(p.refunded_amount) + '</td></tr>';
-                    }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No payment records.</td></tr>'
-                );
-
-                var cats = rep.category_breakdown || [];
-                $("#adminReportCategoriesTbody").html(
-                    cats.length ? cats.map(function (c) {
-                        return '<tr><td><strong>' + esc(c.name) + '</strong></td><td>' + esc(c.total_items) + '</td><td>' + esc(c.available_items) + '</td></tr>';
-                    }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No categories yet.</td></tr>'
-                );
             })
             .catch(function (err) {
                 showToast((err && err.message) || "Unable to load reports.");
@@ -2389,16 +2543,48 @@
             var isCustom = $(this).val() === "custom";
             $("#admRepStart, #admRepEnd").prop("disabled", !isCustom);
             if (!isCustom) {
-                loadAdminReportsPortal();
+                loadAdminReportsPortal(1);
             }
         });
 
         $(document).on("click", "#admRepApplyBtn", function () {
-            loadAdminReportsPortal();
+            loadAdminReportsPortal(1);
+        });
+
+        $(document).on("click", "#admReportTabs .bb_report_tab", function () {
+            admRepType = $(this).attr("data-report-type") || "overview";
+            $("#admReportTabs .bb_report_tab").removeClass("is-active");
+            $(this).addClass("is-active");
+            syncReportSortOptions(admRepType);
+            loadAdminReportsPortal(1);
+        });
+
+        $(document).on("input", "#admRepSearch", function () {
+            if (admRepType !== "overview") {
+                loadAdminReportsPortal(1);
+            }
+        });
+
+        $(document).on("change", "#admRepSort", function () {
+            if (admRepType !== "overview") {
+                loadAdminReportsPortal(1);
+            }
+        });
+
+        $(document).on("click", "#admRepPrevBtn", function () {
+            if (admRepPage > 1) { loadAdminReportsPortal(admRepPage - 1); }
+        });
+
+        $(document).on("click", "#admRepNextBtn", function () {
+            loadAdminReportsPortal(admRepPage + 1);
+        });
+
+        $(document).on("click", "#admPrintReportBtn", function () {
+            window.print();
         });
 
         $(document).on("click", "#admExportCsvBtn", function () {
-            window.location.href = "/api/v1/admin/reports/export/?" + buildReportQueryString();
+            window.location.href = "/api/v1/admin/reports/export/?" + buildReportQueryString(true);
         });
 
         $(document).on("change", "#mkScope", function () {

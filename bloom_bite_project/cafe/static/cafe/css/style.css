@@ -1706,6 +1706,60 @@ a:focus {
   white-space: nowrap;
 }
 
+.bb_report_tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bb_report_tab {
+  border: 1px solid var(--border-light);
+  background: #ffffff;
+  color: var(--ink-dark);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.bb_report_tab:hover {
+  border-color: var(--accent-gold);
+}
+
+.bb_report_tab.is-active {
+  background: var(--ink-dark);
+  border-color: var(--ink-dark);
+  color: var(--accent-gold);
+}
+
+@media print {
+  .admin_sidebar,
+  .admin_topbar,
+  .no_print,
+  .bb_toast_container {
+    display: none !important;
+  }
+
+  .admin_shell,
+  .admin_main {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  .admin_stat_card,
+  .bb_record_card,
+  .data_table_wrap {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border-color: #cccccc !important;
+  }
+}
+
 /* Inline Feedback Form (PDF Feedback Table) */
 .feedback_form_wrap {
   max-width: 680px;

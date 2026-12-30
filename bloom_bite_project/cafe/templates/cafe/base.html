@@ -19,8 +19,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jquery-nice-select/1.1.0/css/nice-select.min.css" integrity="sha512-CruCP+TD3yXzlvvijET8wV5WxxEh5H8P4cmz0RFbKK6FlZ2sYl3AEsKlLPHbniXKSrDdFewhbmBK5skbdsASbQ==" crossorigin="anonymous" />
   {% endblock %}
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=15" rel="stylesheet" />
-  <link href="{% static 'cafe/css/responsive.css' %}?v=2" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=17" rel="stylesheet" />
+  <link href="{% static 'cafe/css/responsive.css' %}?v=4" rel="stylesheet" />
 </head>
 
 <body class="{% block body_class %}sub_page{% endblock %}">
@@ -34,20 +34,13 @@
           <span>Bloom &amp; Bite Cafe</span>
         </a>
 
-        <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarSupportedContent" aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
-          <span class=""></span>
-        </button>
-
-        <div class="collapse navbar-collapse" id="navbarSupportedContent">
-          <ul class="navbar-nav mx-auto">
+        <div class="bb_nav_wrap" id="navbarSupportedContent">
+          <ul class="navbar-nav mx-auto bb_primary_nav">
             <li class="nav-item{% if request.resolver_match.url_name == 'home' %} active{% endif %}">
               <a class="nav-link" href="{% url 'cafe:home' %}">Home{% if request.resolver_match.url_name == 'home' %} <span class="sr-only">(current)</span>{% endif %}</a>
             </li>
             <li class="nav-item{% if request.resolver_match.url_name == 'menu' %} active{% endif %}">
               <a class="nav-link" href="{% url 'cafe:menu' %}">Menu{% if request.resolver_match.url_name == 'menu' %} <span class="sr-only">(current)</span>{% endif %}</a>
-            </li>
-            <li class="nav-item{% if request.resolver_match.url_name == 'about' %} active{% endif %}">
-              <a class="nav-link" href="{% url 'cafe:about' %}">About{% if request.resolver_match.url_name == 'about' %} <span class="sr-only">(current)</span>{% endif %}</a>
             </li>
             <li class="nav-item{% if request.resolver_match.url_name == 'book' %} active{% endif %}">
               <a class="nav-link" href="{% url 'cafe:book' %}">Events &amp; Table{% if request.resolver_match.url_name == 'book' %} <span class="sr-only">(current)</span>{% endif %}</a>
@@ -55,11 +48,18 @@
             <li class="nav-item{% if request.resolver_match.url_name == 'faq' %} active{% endif %}">
               <a class="nav-link" href="{% url 'cafe:faq' %}">FAQ{% if request.resolver_match.url_name == 'faq' %} <span class="sr-only">(current)</span>{% endif %}</a>
             </li>
+            <li class="nav-item{% if request.resolver_match.url_name == 'about' %} active{% endif %}">
+              <a class="nav-link" href="{% url 'cafe:about' %}">About{% if request.resolver_match.url_name == 'about' %} <span class="sr-only">(current)</span>{% endif %}</a>
+            </li>
           </ul>
           <div class="user_option">
             {% block header_actions %}
-            <button type="button" class="user_link js-open-account" aria-label="Customer account, login, and orders" title="Account">
-              <i class="fa fa-user" aria-hidden="true"></i>
+            <button type="button" class="nav_icon_btn js-open-activity" aria-label="My Activity: Orders and Bookings" title="My Activity">
+              <i class="fa fa-history" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="nav_icon_btn js-open-notifications" aria-label="Notifications" title="Notifications">
+              <i class="fa fa-bell" aria-hidden="true"></i>
+              <span class="nav-icon-badge" id="navNotifBadge" data-count="0">0</span>
             </button>
             <button type="button" class="cart_link js-open-cart" aria-label="Open cart" title="Cart">
               <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 456.029 456.029" aria-hidden="true">
@@ -69,8 +69,10 @@
               </svg>
               <span class="cart-count" data-count="0">0</span>
             </button>
+            <button type="button" class="user_link js-open-account" aria-label="Customer account and profile" title="My Account">
+              <i class="fa fa-user" aria-hidden="true"></i>
+            </button>
             {% block header_search %}{% endblock %}
-            {% block header_cta %}<a href="{% url 'cafe:menu' %}" class="order_online">Explore Menu</a>{% endblock %}
             {% endblock %}
           </div>
         </div>
@@ -146,6 +148,30 @@
   </footer>
   {% endblock %}
 
+  <nav class="bb-mobile-bottom-nav" aria-label="Mobile quick navigation">
+    <a href="{% url 'cafe:home' %}" class="bb_mob_nav_item{% if request.resolver_match.url_name == 'home' %} is-active{% endif %}">
+      <i class="fa fa-home" aria-hidden="true"></i>
+      <span>Home</span>
+    </a>
+    <a href="{% url 'cafe:menu' %}" class="bb_mob_nav_item{% if request.resolver_match.url_name == 'menu' %} is-active{% endif %}">
+      <i class="fa fa-coffee" aria-hidden="true"></i>
+      <span>Menu</span>
+    </a>
+    <button type="button" class="bb_mob_nav_item js-open-activity">
+      <i class="fa fa-history" aria-hidden="true"></i>
+      <span>Activity</span>
+    </button>
+    <button type="button" class="bb_mob_nav_item js-open-cart">
+      <i class="fa fa-shopping-cart" aria-hidden="true"></i>
+      <span>Cart</span>
+      <span class="cart-count bb_mob_badge" data-count="0">0</span>
+    </button>
+    <button type="button" class="bb_mob_nav_item js-open-account">
+      <i class="fa fa-user" aria-hidden="true"></i>
+      <span>Account</span>
+    </button>
+  </nav>
+
   <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
   {% block vendor_scripts %}
   <script src="https://cdn.jsdelivr.net/npm/popper.js@1.16.0/dist/umd/popper.min.js" integrity="sha384-Q6E9RHvbIyZFJoft+2mJbHaEWldlvI9IOYy5n3zV9zzTtmI3UksdQRVvoxMfooAo" crossorigin="anonymous"></script>
@@ -161,7 +187,7 @@
     window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
   </script>
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=17"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=18"></script>
   {% block extra_scripts %}{% endblock %}
 </body>
 

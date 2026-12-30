@@ -1,8 +1,14 @@
+import hashlib
+import secrets
 import uuid
+from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout, update_session_auth_hash
 from django.core.cache import cache
+from django.core.mail import send_mail
 from django.db import transaction
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import status
@@ -11,7 +17,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cafe.models import Customer
+from cafe.models import Customer, PasswordResetToken
 
 from .permissions import IsCustomer
 from .serializers import (
@@ -19,6 +25,8 @@ from .serializers import (
     CustomerRegisterSerializer,
     LoginSerializer,
     PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
 )
 
 User = get_user_model()
@@ -133,7 +141,7 @@ class CustomerLoginView(APIView):
         existing = User.objects.filter(username=email).first()
         if existing and not existing.is_active:
             _record_failure("customer", request, email)
-            raise AuthenticationFailed("This account has been disabled.")
+            raise AuthenticationFailed("Invalid email or password.")
 
         user = authenticate(request, username=email, password=password)
         if user is None:
@@ -142,7 +150,7 @@ class CustomerLoginView(APIView):
 
         if user.is_staff or not hasattr(user, "customer_profile"):
             _record_failure("customer", request, email)
-            raise PermissionDenied("Administrator accounts cannot sign in via customer login.")
+            raise AuthenticationFailed("Invalid email or password.")
 
         _clear_failures("customer", request, email)
         login(request, user)
@@ -168,7 +176,7 @@ class AdminLoginView(APIView):
         existing = User.objects.filter(username=email).first()
         if existing and not existing.is_active:
             _record_failure("admin", request, email)
-            raise AuthenticationFailed("This account has been disabled.")
+            raise AuthenticationFailed("Invalid email or password.")
 
         user = authenticate(request, username=email, password=password)
         if user is None:
@@ -203,6 +211,30 @@ class LogoutView(APIView):
         logout(request)
         request.session.flush()
         return Response({"detail": "Signed out."}, status=status.HTTP_200_OK)
+
+
+class SessionStatusView(APIView):
+    """Non-sensitive session status endpoint so guest/admin page loads avoid 403 console noise."""
+
+    permission_classes = [AllowAny]
+    http_method_names = ["get", "options"]
+
+    def get(self, request):
+        user = request.user
+        if not user or not user.is_authenticated:
+            return Response({"authenticated": False, "role": None, "customer": None}, status=status.HTTP_200_OK)
+        if user.is_staff and getattr(user, "admin_profile", None) is not None and user.admin_profile.is_active:
+            return Response({"authenticated": True, "role": "admin", "customer": None}, status=status.HTTP_200_OK)
+        if hasattr(user, "customer_profile"):
+            return Response(
+                {
+                    "authenticated": True,
+                    "role": "customer",
+                    "customer": CustomerProfileSerializer(user.customer_profile).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        return Response({"authenticated": False, "role": None, "customer": None}, status=status.HTTP_200_OK)
 
 
 class CustomerProfileView(APIView):
@@ -240,3 +272,119 @@ class PasswordChangeView(APIView):
         update_session_auth_hash(request, user)
         request.session.cycle_key()
         return Response({"detail": "Password updated successfully."}, status=status.HTTP_200_OK)
+
+
+def _is_email_delivery_configured() -> bool:
+    mailer = getattr(settings, "MAILERS", {}).get("default", {})
+    host = (mailer.get("HOST") or "").strip()
+    backend = (mailer.get("BACKEND") or "").strip()
+    if backend == "django.core.mail.backends.locmem.EmailBackend" and host:
+        return True
+    if not host or backend in {
+        "django.core.mail.backends.console.EmailBackend",
+        "django.core.mail.backends.dummy.EmailBackend",
+    }:
+        return False
+    return True
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class PasswordResetRequestView(APIView):
+    """Request a single-use expiring password reset link when genuine email delivery is configured."""
+
+    permission_classes = [AllowAny]
+    http_method_names = ["post", "options"]
+
+    def get_throttles(self):
+        from .throttles import PasswordResetRateThrottle
+
+        return [PasswordResetRateThrottle()]
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not _is_email_delivery_configured():
+            return Response(
+                {
+                    "detail": (
+                        "Password reset email delivery is not configured on this localhost server. "
+                        "Please contact the café administrator to reset your password."
+                    ),
+                    "email_configured": False,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        email = serializer.validated_data["email"]
+        user = User.objects.filter(username=email, is_active=True, is_staff=False).first()
+        if user is not None and hasattr(user, "customer_profile"):
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            expires_at = timezone.now() + timedelta(minutes=15)
+            with transaction.atomic():
+                PasswordResetToken.objects.filter(user=user, used_at__isnull=True).update(used_at=timezone.now())
+                PasswordResetToken.objects.create(
+                    user=user,
+                    token_hash=token_hash,
+                    expires_at=expires_at,
+                )
+            reset_url = request.build_absolute_uri(f"/?reset_token={raw_token}")
+            send_mail(
+                subject="Bloom & Bite Cafe — Password Reset Request",
+                message=(
+                    f"Use this single-use link within 15 minutes to reset your password:\n{reset_url}\n\n"
+                    "If you did not request this, you can safely ignore this email."
+                ),
+                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "hello@bloomandbitecafe.in"),
+                recipient_list=[user.email],
+                fail_silently=False,
+            )
+
+        return Response(
+            {
+                "detail": "If an active customer account exists for that email, a password reset link has been sent.",
+                "email_configured": True,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class PasswordResetConfirmView(APIView):
+    """Consume a single-use expiring reset token to set a new password."""
+
+    permission_classes = [AllowAny]
+    http_method_names = ["post", "options"]
+
+    def get_throttles(self):
+        from .throttles import PasswordResetRateThrottle
+
+        return [PasswordResetRateThrottle()]
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        raw_token = serializer.validated_data["token"].strip()
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        now = timezone.now()
+
+        with transaction.atomic():
+            token_obj = (
+                PasswordResetToken.objects.select_related("user")
+                .select_for_update()
+                .filter(token_hash=token_hash, used_at__isnull=True, expires_at__gt=now)
+                .first()
+            )
+            if not token_obj or not token_obj.user.is_active:
+                return Response(
+                    {"detail": "This password reset link is invalid or has expired."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user = token_obj.user
+            user.set_password(serializer.validated_data["new_password"])
+            user.save(update_fields=["password"])
+            token_obj.used_at = now
+            token_obj.save(update_fields=["used_at"])
+            PasswordResetToken.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
+
+        return Response({"detail": "Password has been reset. You can now log in."}, status=status.HTTP_200_OK)

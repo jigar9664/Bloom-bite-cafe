@@ -3,11 +3,13 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.html import escape
 from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -24,6 +26,7 @@ from cafe.models import (
 )
 
 from .menu_views import ConflictError
+from .notifications import create_notification_once, notify_active_admins
 from .permissions import IsCafeAdmin, IsCustomer
 from .pricing import evaluate_coupon_for_items, load_active_markup_maps, resolve_item_pricing
 from .serializers import (
@@ -300,18 +303,26 @@ class CustomerOrderListCreateView(APIView):
             cart.items.all().delete()
 
             if is_zero_payable:
-                msg_suffix = " Fully discounted and settled (₹0.00)."
+                msg_suffix = " Settled (₹0.00)."
             elif is_cash:
-                msg_suffix = " Pay at counter when ready."
+                msg_suffix = " Pay at counter."
             else:
                 msg_suffix = ""
 
-            Notification.objects.create(
+            create_notification_once(
                 recipient=request.user,
                 notification_type=Notification.Type.ORDER_STATUS,
                 title=f"Order {order.order_number} placed",
-                message=f"Your order ({order.order_number}) totaling ₹{total} is Preparing.{msg_suffix}",
+                message=f"Total ₹{total} · Preparing.{msg_suffix}",
                 related_object_id=order.order_number,
+                dedupe_key=f"cust_order_placed_{order.id}",
+            )
+            notify_active_admins(
+                notification_type=Notification.Type.ORDER_STATUS,
+                title=f"New order {order.order_number}",
+                message=f"{customer.full_name} · ₹{total} ({order.get_service_type_display()}).",
+                related_object_id=order.order_number,
+                dedupe_prefix=f"admin_order_placed_{order.id}",
             )
 
         order = (
@@ -335,6 +346,186 @@ class CustomerOrderDetailView(APIView):
             customer=request.user.customer_profile,
         )
         return Response(OrderSerializer(order).data, status=status.HTTP_200_OK)
+
+
+class CustomerOrderReorderView(APIView):
+    """Add currently available items from a previous owned order into the customer's cart without auto-charging."""
+
+    permission_classes = [IsCustomer]
+    http_method_names = ["post", "options"]
+
+    def post(self, request, pk):
+        customer = request.user.customer_profile
+        order = get_object_or_404(
+            Order.objects.prefetch_related("items__menu_item__category"),
+            pk=pk,
+            customer=customer,
+        )
+        added_items = []
+        skipped_items = []
+        price_changed = False
+        maps = load_active_markup_maps()
+
+        with transaction.atomic():
+            cart, _ = Cart.objects.get_or_create(customer=customer)
+            for oi in order.items.all():
+                mi = oi.menu_item
+                if not mi or not mi.is_available or not mi.category.is_active:
+                    skipped_items.append(
+                        {
+                            "name": oi.item_name_snapshot,
+                            "reason": "Currently sold out or unavailable",
+                        }
+                    )
+                    continue
+                current_selling = resolve_item_pricing(mi, maps)["selling_price"]
+                if current_selling != oi.unit_price_snapshot:
+                    price_changed = True
+                cart_item = CartItem.objects.select_for_update().filter(cart=cart, menu_item=mi).first()
+                if cart_item:
+                    cart_item.quantity = min(50, cart_item.quantity + oi.quantity)
+                    cart_item.save()
+                else:
+                    CartItem.objects.create(cart=cart, menu_item=mi, quantity=min(50, oi.quantity))
+                added_items.append(
+                    {
+                        "name": mi.name,
+                        "quantity": oi.quantity,
+                        "previous_unit_price": f"{oi.unit_price_snapshot:.2f}",
+                        "current_unit_price": f"{current_selling:.2f}",
+                    }
+                )
+
+        if not added_items:
+            return Response(
+                {
+                    "detail": "None of the items from this order are currently available.",
+                    "added_items": added_items,
+                    "skipped_items": skipped_items,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {
+                "detail": "Available items added to your cart for review before checkout.",
+                "cart": _serialize_cart(cart),
+                "added_items": added_items,
+                "skipped_items": skipped_items,
+                "price_changed": price_changed,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class OrderReceiptView(APIView):
+    """Downloadable/printable HTML receipt for an owned order (or any order for cafe admin)."""
+
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "options"]
+
+    def get(self, request, pk):
+        is_admin = bool(
+            request.user.is_staff
+            and getattr(request.user, "admin_profile", None) is not None
+            and request.user.admin_profile.is_active
+        )
+        qs = Order.objects.select_related("table", "customer").prefetch_related("items", "payments")
+        if is_admin:
+            order = get_object_or_404(qs, pk=pk)
+        elif hasattr(request.user, "customer_profile"):
+            order = get_object_or_404(qs, pk=pk, customer=request.user.customer_profile)
+        else:
+            return Response({"detail": "Not authorized."}, status=status.HTTP_403_FORBIDDEN)
+
+        payments = list(order.payments.all())
+        latest_payment = payments[0] if payments else None
+        is_zero = order.total_amount <= Decimal("0.00")
+        if is_zero:
+            payment_label = "Fully Discounted & Settled (₹0.00)"
+            test_banner = ""
+        elif latest_payment:
+            payment_label = f"{latest_payment.get_payment_method_display()} — {latest_payment.payment_status}"
+            if latest_payment.transaction_ref:
+                payment_label += f" ({latest_payment.transaction_ref})"
+            is_online = latest_payment.payment_method != Payment.Method.CASH
+            if is_online:
+                test_banner = (
+                    '<div class="notice test">RAZORPAY TEST MODE TRANSACTION — No real money charged.</div>'
+                )
+            else:
+                test_banner = ""
+            if latest_payment.payment_status != Payment.Status.PAID:
+                test_banner += '<div class="notice unpaid">UNPAID ORDER — Payment pending confirmation.</div>'
+        else:
+            payment_label = "UNPAID — No payment recorded"
+            test_banner = '<div class="notice unpaid">UNPAID ORDER — Payment pending confirmation.</div>'
+
+        local_dt = timezone.localtime(order.created_at).strftime("%d %b %Y, %I:%M %p IST")
+        table_text = order.table.table_label if order.table else "Counter Pickup"
+        rows_html = []
+        markup_total = Decimal("0.00")
+        for it in order.items.all():
+            markup_total += (it.markup_amount_snapshot or Decimal("0.00")) * it.quantity
+            rows_html.append(
+                f"<tr><td>{escape(it.item_name_snapshot)}</td>"
+                f"<td style='text-align:center'>{it.quantity}</td>"
+                f"<td style='text-align:right'>₹{it.unit_price_snapshot:.2f}</td>"
+                f"<td style='text-align:right'>₹{it.line_total:.2f}</td></tr>"
+            )
+
+        discount_row = ""
+        if order.discount_amount > Decimal("0.00"):
+            code_txt = f" ({escape(order.coupon_code_snapshot)})" if order.coupon_code_snapshot else ""
+            discount_row = (
+                f"<tr><td colspan='3'>Coupon Discount{code_txt}</td>"
+                f"<td style='text-align:right'>-₹{order.discount_amount:.2f}</td></tr>"
+            )
+
+        markup_row = ""
+        if markup_total > Decimal("0.00"):
+            markup_row = (
+                f"<tr><td colspan='3'>Included Markup Snapshot</td>"
+                f"<td style='text-align:right'>₹{markup_total:.2f}</td></tr>"
+            )
+
+        html = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Receipt {escape(order.order_number)}</title>
+<style>
+body{{font-family:Arial,sans-serif;background:#111;color:#f5f5f5;padding:24px}}
+.card{{max-width:680px;margin:0 auto;background:#1c1917;border:1px solid #d49a3a;border-radius:12px;padding:24px}}
+h1{{margin:0 0 4px;color:#f3c669;font-size:22px}}
+.meta{{color:#d6cfc7;font-size:13px;margin-bottom:16px;line-height:1.5}}
+.notice{{padding:10px 12px;border-radius:8px;font-size:13px;font-weight:bold;margin-bottom:12px}}
+.notice.test{{background:rgba(212,154,58,0.18);border:1px solid #d49a3a;color:#f3c669}}
+.notice.unpaid{{background:rgba(220,53,69,0.18);border:1px solid #dc3545;color:#ff9aa2}}
+table{{width:100%;border-collapse:collapse;margin:14px 0}}
+th,td{{padding:9px 8px;border-bottom:1px solid #332e2a;font-size:14px}}
+th{{color:#f3c669;text-align:left}}
+.total td{{font-weight:bold;font-size:16px;color:#f3c669;border-top:2px solid #d49a3a}}
+</style></head><body><div class="card">
+<h1>Bloom &amp; Bite Cafe — Order Receipt</h1>
+<div class="meta">
+<strong>Order Ref:</strong> {escape(order.order_number)} &middot; <strong>Status:</strong> {escape(order.get_order_status_display())}<br>
+<strong>Date:</strong> {escape(local_dt)} &middot; <strong>Service:</strong> {escape(table_text)}<br>
+<strong>Customer:</strong> {escape(order.customer.full_name)} ({escape(order.customer.customer_code)})<br>
+<strong>Payment:</strong> {escape(payment_label)}
+</div>
+{test_banner}
+<table><thead><tr><th>Item</th><th style="text-align:center">Qty</th><th style="text-align:right">Unit Price</th><th style="text-align:right">Line Total</th></tr></thead>
+<tbody>{''.join(rows_html)}</tbody>
+<tfoot>
+<tr><td colspan="3">Subtotal</td><td style="text-align:right">₹{order.subtotal_amount:.2f}</td></tr>
+{markup_row}
+{discount_row}
+<tr class="total"><td colspan="3">Total Payable</td><td style="text-align:right">₹{order.total_amount:.2f}</td></tr>
+</tfoot></table>
+<p style="font-size:12px;color:#a89f95;margin-top:16px">Khokhra, Maninagar, Ahmedabad - 380008 &middot; Dine-in &amp; Counter Pickup Only</p>
+</div></body></html>"""
+        resp = HttpResponse(html, content_type="text/html; charset=utf-8")
+        if request.query_params.get("download") in {"1", "true"}:
+            resp["Content-Disposition"] = f'attachment; filename="receipt-{order.order_number}.html"'
+        return resp
 
 
 class AdminOrderListView(APIView):
@@ -415,8 +606,8 @@ class AdminOrderDetailView(APIView):
                 Notification.objects.create(
                     recipient=order.customer.user,
                     notification_type=Notification.Type.ORDER_STATUS,
-                    title=f"Order {order.order_number} is {order.get_order_status_display()}",
-                    message=f"Your order {order.order_number} status updated to {order.get_order_status_display()}.",
+                    title=f"Order {order.order_number} {order.get_order_status_display()}",
+                    message=f"Status: {order.get_order_status_display()}.",
                     related_object_id=order.order_number,
                 )
 
@@ -426,6 +617,7 @@ class AdminOrderDetailView(APIView):
             .get(pk=order.pk)
         )
         return Response(OrderSerializer(order).data, status=status.HTTP_200_OK)
+
 
 
 class AdminPaymentListView(APIView):
@@ -528,8 +720,8 @@ class AdminPaymentDetailView(APIView):
                     Notification.objects.create(
                         recipient=payment.customer.user,
                         notification_type=Notification.Type.PAYMENT,
-                        title=f"Payment confirmed for {payment.order.order_number}",
-                        message=f"Payment of ₹{payment.amount} ({payment.get_payment_method_display()}) confirmed.",
+                        title=f"Payment confirmed ({payment.order.order_number})",
+                        message=f"₹{payment.amount} paid ({payment.get_payment_method_display()}).",
                         related_object_id=payment.order.order_number,
                     )
         except IntegrityError as exc:

@@ -1,0 +1,19 @@
+flowchart TD
+    Start([Customer Opens Menu]) --> AddCart[Add Items to MySQL Cart]
+    AddCart --> CouponCheck{Apply Coupon?}
+    CouponCheck -- Yes --> ValidateCoupon[Backend Validates Min Order, Dates, Scope & Usage Limits]
+    CouponCheck -- No --> CalcTotals
+    ValidateCoupon --> CalcTotals[Compute Base + Markup - Discount in Decimal]
+    CalcTotals --> ZeroCheck{Total == ₹0.00?}
+    ZeroCheck -- Yes --> CreateFreeOrder[Create Order Without Payment Row - Settled Free]
+    ZeroCheck -- No --> PayMethod{Payment Method}
+    PayMethod -- Cash at Counter --> CashPending[Create Order + PENDING Cash Payment]
+    CashPending --> AdminConfirm[Admin Confirms Cash Payment -> PAID]
+    PayMethod -- UPI / Card / Netbanking --> RzpInit[Initiate Razorpay Test Mode Order]
+    RzpInit --> RzpModal[Customer Completes Razorpay Test Checkout]
+    RzpModal -- Success --> RzpVerify[Verify HMAC Signature + Gateway Captured Status -> PAID]
+    RzpModal -- Cancelled / Failed --> RzpFail[Mark FAILED; Allow Retry or Reconcile]
+    CreateFreeOrder --> Notify[Create Order/Payment Notification]
+    AdminConfirm --> Notify
+    RzpVerify --> Notify
+    Notify --> End([Order Fulfilled & Eligible for Feedback when COMPLETED])

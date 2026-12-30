@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import ProtectedError
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -182,3 +183,65 @@ class CustomerCouponPreviewView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class CustomerEligibleCouponsView(APIView):
+    """List active coupons with live eligibility and projected discount against the customer's cart."""
+
+    permission_classes = [IsCustomer]
+    http_method_names = ["get", "options"]
+
+    def get(self, request):
+        customer = request.user.customer_profile
+        cart, _ = Cart.objects.get_or_create(customer=customer)
+        cart_items = list(cart.items.select_related("menu_item", "menu_item__category"))
+        maps = load_active_markup_maps()
+        priced_items = []
+        for ci in cart_items:
+            p = resolve_item_pricing(ci.menu_item, maps)
+            priced_items.append(
+                {
+                    "menu_item_id": ci.menu_item_id,
+                    "category_id": ci.menu_item.category_id,
+                    "line_total": p["selling_price"] * ci.quantity,
+                }
+            )
+        now = timezone.now()
+        coupons = (
+            Coupon.objects.prefetch_related("categories", "items")
+            .filter(is_active=True, valid_from__lte=now, valid_until__gte=now)
+            .order_by("-created_at")
+        )
+        results = []
+        for coupon in coupons:
+            eligible = False
+            discount_amount = Decimal("0.00")
+            reason = "Add items to your cart to apply this coupon."
+            if priced_items:
+                try:
+                    _, discount_amount = evaluate_coupon_for_items(
+                        coupon.code, customer, priced_items, lock_coupon=False
+                    )
+                    eligible = True
+                    reason = f"Saves ₹{discount_amount:.2f} on your current cart."
+                except DjangoValidationError as exc:
+                    reason = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
+            results.append(
+                {
+                    "id": coupon.id,
+                    "code": coupon.code,
+                    "description": coupon.description,
+                    "discount_type": coupon.discount_type,
+                    "discount_value": f"{coupon.discount_value:.2f}",
+                    "min_order_amount": f"{coupon.min_order_amount:.2f}",
+                    "max_discount_amount": (
+                        f"{coupon.max_discount_amount:.2f}" if coupon.max_discount_amount is not None else None
+                    ),
+                    "scope": coupon.scope,
+                    "valid_until": coupon.valid_until.isoformat(),
+                    "eligible": eligible,
+                    "discount_amount": f"{discount_amount:.2f}",
+                    "reason": reason,
+                }
+            )
+        return Response({"results": results}, status=status.HTTP_200_OK)

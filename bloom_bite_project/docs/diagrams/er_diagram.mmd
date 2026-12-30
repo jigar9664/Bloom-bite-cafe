@@ -1,0 +1,38 @@
+erDiagram
+    AUTH_USER ||--o| CAFE_ADMIN : "has admin_profile"
+    AUTH_USER ||--o| CAFE_CUSTOMER : "has customer_profile"
+    AUTH_USER ||--o{ CAFE_NOTIFICATION : "receives"
+    AUTH_USER ||--o{ CAFE_PASSWORD_RESET_TOKEN : "resets password via"
+
+    CAFE_MENU_CATEGORY ||--o{ CAFE_MENU_ITEM : "contains"
+    CAFE_MENU_CATEGORY ||--o{ CAFE_MARKUP_RULE : "category markup"
+    CAFE_MENU_ITEM ||--o{ CAFE_MARKUP_RULE : "item markup"
+
+    CAFE_CUSTOMER ||--o| CAFE_CART : "owns"
+    CAFE_CART ||--o{ CAFE_CART_ITEM : "contains"
+    CAFE_MENU_ITEM ||--o{ CAFE_CART_ITEM : "referenced by"
+
+    CAFE_CUSTOMER ||--o{ CAFE_ORDER : "places"
+    CAFE_TABLE ||--o{ CAFE_ORDER : "assigned for dine-in"
+    CAFE_COUPON ||--o{ CAFE_ORDER : "applied to"
+    CAFE_ORDER ||--|{ CAFE_ORDER_ITEM : "has line items"
+    CAFE_MENU_ITEM ||--o{ CAFE_ORDER_ITEM : "snapshot from"
+
+    CAFE_ORDER ||--o{ CAFE_PAYMENT : "paid via"
+    CAFE_CUSTOMER ||--o{ CAFE_PAYMENT : "makes"
+
+    CAFE_COUPON ||--o{ CAFE_COUPON_REDEMPTION : "tracks"
+    CAFE_CUSTOMER ||--o{ CAFE_COUPON_REDEMPTION : "redeems"
+    CAFE_ORDER ||--o| CAFE_COUPON_REDEMPTION : "links"
+    CAFE_COUPON }o--o{ CAFE_MENU_CATEGORY : "cafe_coupon_categories"
+    CAFE_COUPON }o--o{ CAFE_MENU_ITEM : "cafe_coupon_items"
+
+    CAFE_CUSTOMER ||--o{ CAFE_RESERVATION : "books"
+    CAFE_TABLE ||--o{ CAFE_RESERVATION : "reserved for"
+
+    CAFE_CUSTOMER ||--o{ CAFE_EVENT_BOOKING : "books"
+    CAFE_EVENT_PACKAGE ||--o{ CAFE_EVENT_BOOKING : "uses package"
+    CAFE_TABLE ||--o{ CAFE_EVENT_BOOKING : "optional table"
+
+    CAFE_CUSTOMER ||--o{ CAFE_FEEDBACK : "writes"
+    CAFE_ORDER ||--o| CAFE_FEEDBACK : "reviewed once"

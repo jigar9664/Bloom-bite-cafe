@@ -1,0 +1,135 @@
+# 3. Complete Data Dictionary (`bloom_bite` MySQL Schema)
+
+## Table Classification (31 Total MySQL Tables)
+The `bloom_bite` MySQL database contains **31 tables** divided clearly into:
+- **21 Application Business & M2M Tables (`cafe_*`):** 19 Django models + 2 Django-managed Many-to-Many join tables (`cafe_coupon_categories`, `cafe_coupon_items`).
+- **10 Django Framework & Auth System Tables:**
+  - Auth/RBAC (`6`): `auth_user`, `auth_group`, `auth_permission`, `auth_group_permissions`, `auth_user_groups`, `auth_user_user_permissions`
+  - Django Core (`4`): `django_admin_log`, `django_content_type`, `django_migrations`, `django_session`
+
+---
+
+## Business Tables Data Dictionary (`cafe_*`)
+
+### 1. `cafe_admin` (`Admin`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `user_id` | INT | FK → `auth_user.id`, UNIQUE, `PROTECT` | One-to-one admin profile |
+| `employee_code` | VARCHAR(24) | UNIQUE | |
+| `role_title` | VARCHAR(60) | Default `'Cafe Administrator'` | |
+| `phone_no` | VARCHAR(20) | | |
+| `is_active` | BOOLEAN | Indexed | |
+| `created_at` | DATETIME | Auto | |
+
+### 2. `cafe_customer` (`Customer`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `user_id` | INT | FK → `auth_user.id`, UNIQUE, `PROTECT` | One-to-one customer profile |
+| `customer_code` | VARCHAR(24) | UNIQUE | Format `CUST-XXXXXX` |
+| `full_name` | VARCHAR(120) | | |
+| `phone_no` | VARCHAR(20) | Indexed | |
+| `address` | VARCHAR(255) | Default `'Ahmedabad'` | City/Area only |
+| `created_at` | DATETIME | Auto | |
+
+### 3. `cafe_menu_category` (`MenuCategory`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `name` | VARCHAR(80) | UNIQUE | |
+| `slug` | VARCHAR(80) | UNIQUE | |
+| `display_order` | SMALLINT UNSIGNED | Default `0` | |
+| `is_active` | BOOLEAN | Indexed | |
+
+### 4. `cafe_menu_item` (`MenuItem`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `category_id` | BIGINT | FK → `cafe_menu_category.id`, `PROTECT` | |
+| `item_code` | VARCHAR(24) | UNIQUE | |
+| `name` | VARCHAR(120) | UNIQUE | |
+| `description` | TEXT | | |
+| `price` | DECIMAL(10,2) | `>= 0.01` (`chk_menu_item_price_positive`) | Base price in INR |
+| `is_available` | BOOLEAN | Indexed | |
+| `is_featured` | BOOLEAN | Indexed | |
+| `image_path` | VARCHAR(255) | | Local static fallback |
+| `cloudinary_url` | VARCHAR(500) | Blank allowed | Optional CDN URL |
+| `cloudinary_public_id` | VARCHAR(255) | Blank allowed | |
+| `created_at` / `updated_at` | DATETIME | Auto | |
+
+### 5. `cafe_table` (`CafeTable`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `table_label` | VARCHAR(30) | UNIQUE | `Table 1`..`Table 6` |
+| `capacity` | SMALLINT UNSIGNED | `>= 1` (`chk_table_capacity_positive`) | `2, 2, 4, 4, 6, 8` |
+| `is_active` | BOOLEAN | Indexed | |
+
+### 6. `cafe_cart` (`Cart`) & 7. `cafe_cart_item` (`CartItem`)
+- `cafe_cart`: `id` (PK), `customer_id` (FK → `cafe_customer.id`, UNIQUE, `CASCADE`), `updated_at`.
+- `cafe_cart_item`: `id` (PK), `cart_id` (FK → `cafe_cart.id`, `CASCADE`), `menu_item_id` (FK → `cafe_menu_item.id`, `PROTECT`), `quantity` (`>= 1`), `added_at`; `UNIQUE(cart_id, menu_item_id)`.
+
+### 8. `cafe_order` (`Order`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `order_number` | VARCHAR(24) | UNIQUE | |
+| `customer_id` | BIGINT | FK → `cafe_customer.id`, `PROTECT` | |
+| `service_type` | VARCHAR(20) | `DINE_IN` \| `COUNTER_PICKUP` | Dine-in requires `table_id` |
+| `table_id` | BIGINT | FK → `cafe_table.id`, nullable, `PROTECT` | |
+| `order_status` | VARCHAR(20) | Indexed (`PREPARING`, `READY`, `COMPLETED`, `CANCELLED`) | |
+| `subtotal_amount` | DECIMAL(10,2) | `>= 0.00` | |
+| `discount_amount` | DECIMAL(10,2) | `>= 0.00` | |
+| `coupon_id` | BIGINT | FK → `cafe_coupon.id`, nullable, `SET_NULL` | |
+| `coupon_code_snapshot` | VARCHAR(32) | Blank allowed | Preserved if coupon edited |
+| `total_amount` | DECIMAL(10,2) | `total == max(0, subtotal - discount)` (`chk_order_total_integrity`) | Supports `0.00` free orders |
+| `notes` | TEXT | Blank allowed | |
+| `created_at` / `updated_at` | DATETIME | Auto | |
+
+### 9. `cafe_order_item` (`OrderItem`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `order_id` | BIGINT | FK → `cafe_order.id`, `CASCADE` | |
+| `menu_item_id` | BIGINT | FK → `cafe_menu_item.id`, `PROTECT` | Prevents deleting ordered items |
+| `item_name_snapshot` | VARCHAR(120) | | Historical item name |
+| `base_price_snapshot` | DECIMAL(10,2) | Nullable (`>= 0.00`) | Pre-markup base price |
+| `markup_percentage_snapshot` | DECIMAL(5,2) | Default `0.00` | Applied markup % |
+| `markup_amount_snapshot` | DECIMAL(10,2) | Default `0.00` | Per-unit markup ₹ |
+| `unit_price_snapshot` | DECIMAL(10,2) | `>= 0.01` | Final unit selling price |
+| `quantity` | SMALLINT UNSIGNED | `>= 1` | |
+| `line_total` | DECIMAL(10,2) | `line_total == unit_price * quantity` | Historical line total |
+
+### 10. `cafe_payment` (`Payment`)
+| Field | Type | Keys / Constraints | Notes |
+| :--- | :--- | :--- | :--- |
+| `id` | BIGINT | PK, Auto | |
+| `order_id` | BIGINT | FK → `cafe_order.id`, `PROTECT` | |
+| `customer_id` | BIGINT | FK → `cafe_customer.id`, `PROTECT` | |
+| `paid_order_id` | BIGINT UNSIGNED | UNIQUE, nullable | MySQL-native 1 `PAID` per order |
+| `transaction_ref` | VARCHAR(64) | UNIQUE, nullable | Razorpay `pay_...` or cash ref |
+| `payment_method` | VARCHAR(20) | `UPI`, `CARD`, `NET_BANKING`, `CASH` | |
+| `payment_status` | VARCHAR(20) | Indexed (`PENDING`, `PAID`, `FAILED`, `REFUNDED`) | |
+| `amount` | DECIMAL(10,2) | `> 0.00` (`chk_payment_amount_positive`) | |
+| `masked_details` | VARCHAR(100) | | Holds `RZP:order_...` ref |
+| `paid_at` / `created_at` | DATETIME | | |
+
+### 11. `cafe_reservation` (`Reservation`)
+- `id` (PK), `reservation_code` (UNIQUE), `customer_id` (FK `PROTECT`), `table_id` (FK `PROTECT`), `reservation_date` (Indexed), `start_time`, `duration_minutes` (`> 0`), `end_time` (`> start_time`), `guest_count` (`>= 1`), `status` (`PENDING`, `CONFIRMED`, `CANCELLED`, `COMPLETED`), `special_request`, `created_at`. Index: `idx_res_table_date_window(table, reservation_date, start_time, end_time)`.
+
+### 12. `cafe_event_package` (`EventPackage`) & 13. `cafe_event_booking` (`EventBooking`)
+- `cafe_event_package`: `id` (PK), `name` (UNIQUE), `price` (`>= 0.01`), `duration_minutes` (`> 0`), `max_guests` (`>= 1`), `is_full_lounge`, `description`, `is_active`.
+- `cafe_event_booking`: `id` (PK), `booking_code` (UNIQUE), `customer_id` (FK `PROTECT`), `package_id` (FK `PROTECT`), `table_id` (FK nullable `PROTECT`), `event_type`, `event_date` (Indexed), `start_time`, `duration_minutes`, `end_time`, `guest_count`, `package_price_snapshot`, `booking_status` (`PENDING`, `CONFIRMED`, `CANCELLED`, `COMPLETED`), `special_notes`, `created_at`. Index: `idx_evt_date_window(event_date, start_time, end_time)`.
+
+### 14. `cafe_feedback` (`Feedback`) & 15. `cafe_notification` (`Notification`)
+- `cafe_feedback`: `id` (PK), `feedback_code` (UNIQUE), `customer_id` (FK `PROTECT`), `order_id` (OneToOne FK → `cafe_order.id`, `PROTECT`), `rating` (`1..5` `chk_feedback_rating_range`), `review`, `is_published` (Indexed), `created_at` (Indexed).
+- `cafe_notification`: `id` (PK), `recipient_id` (FK → `auth_user.id`, `CASCADE`), `title`, `message`, `notification_type`, `related_object_id`, `dedupe_key` (VARCHAR(120), UNIQUE, nullable), `is_read` (Indexed), `created_at` (Indexed).
+
+### 19. `cafe_password_reset_token` (`PasswordResetToken`)
+- `id` (PK), `user_id` (FK → `auth_user.id`, `CASCADE`), `token_hash` (VARCHAR(64), UNIQUE), `expires_at` (DATETIME, Indexed), `used_at` (DATETIME, nullable), `created_at` (DATETIME). Index: `idx_pwd_reset_user_exp(user, expires_at)`.
+
+### 16. `cafe_markup_rule` (`MarkupRule`), 17. `cafe_coupon` (`Coupon`), & 18. `cafe_coupon_redemption` (`CouponRedemption`)
+- `cafe_markup_rule`: `id` (PK), `name`, `scope` (`GLOBAL`, `CATEGORY`, `ITEM`), `category_id` (FK nullable `CASCADE`), `menu_item_id` (FK nullable `CASCADE`), `percentage` (`0..200` `chk_markup_percentage_range`), `is_active` (Indexed), `created_at`, `updated_at`.
+- `cafe_coupon`: `id` (PK), `code` (UNIQUE), `description`, `discount_type` (`PERCENT`, `FIXED`), `discount_value` (`>= 0.01`), `min_order_amount` (`>= 0.00`), `max_discount_amount` (nullable), `scope` (`ALL`, `CATEGORY`, `ITEM`), `valid_from`, `valid_until` (`> valid_from`), `total_usage_limit`, `per_customer_limit`, `is_active`, `created_at`, `updated_at`. M2M join tables: `cafe_coupon_categories`, `cafe_coupon_items`.
+- `cafe_coupon_redemption`: `id` (PK), `coupon_id` (FK `PROTECT`), `customer_id` (FK `PROTECT`), `order_id` (OneToOne FK `CASCADE`), `discount_amount`, `status` (`APPLIED`, `RELEASED`), `redeemed_at`.

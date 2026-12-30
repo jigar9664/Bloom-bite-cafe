@@ -2913,3 +2913,312 @@ body.admin_login_body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Phase 16: Navigation Icons, Activity Drawer, Coupons, Timelines, Password Toggle & Admin Queue */
+.bb_nav_wrap {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.custom_nav-container .navbar-brand {
+  margin-right: 24px;
+  flex-shrink: 0;
+}
+
+.bb_primary_nav {
+  margin-left: auto;
+  margin-right: auto;
+  flex-wrap: nowrap;
+}
+
+.custom_nav-container .user_option {
+  margin-left: auto;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.nav_icon_btn {
+  position: relative;
+  background: transparent;
+  border: 0;
+  color: #ffffff;
+  margin: 0 9px;
+  padding: 4px 6px;
+  cursor: pointer;
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.nav_icon_btn:hover,
+.nav_icon_btn:focus-visible {
+  color: #ffbe33;
+  transform: translateY(-1px);
+}
+
+.nav-icon-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: #ffbe33;
+  color: #111111;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  padding: 0 4px;
+}
+
+.nav-icon-badge[data-count="0"] {
+  display: none;
+}
+
+.bb_pwd_wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.bb_pwd_wrap .form-control {
+  padding-right: 42px;
+}
+
+.bb_pwd_toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: 0;
+  color: #a89f95;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.bb_pwd_toggle:hover,
+.bb_pwd_toggle:focus-visible {
+  color: #ffbe33;
+}
+
+.bb_coupon_chips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.bb_coupon_chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 154, 58, 0.35);
+  background: rgba(255, 190, 51, 0.06);
+  font-size: 12.5px;
+}
+
+.bb_coupon_chip.is-ineligible {
+  opacity: 0.65;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.bb_order_timeline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 10px 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.bb_tl_step {
+  flex: 1;
+  text-align: center;
+  font-size: 11.5px;
+  color: #8f877e;
+  position: relative;
+}
+
+.bb_tl_step.is-done {
+  color: #ffbe33;
+  font-weight: 600;
+}
+
+.bb_tl_step.is-cancelled {
+  color: #ff7b89;
+  font-weight: 600;
+}
+
+.bb_tl_dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 0 auto 4px;
+  border-radius: 50%;
+  background: #4e4740;
+}
+
+.bb_tl_step.is-done .bb_tl_dot {
+  background: #ffbe33;
+  box-shadow: 0 0 0 3px rgba(255, 190, 51, 0.22);
+}
+
+.bb_tl_step.is-cancelled .bb_tl_dot {
+  background: #dc3545;
+}
+
+.admin_notif_wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin_icon_btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 154, 58, 0.35);
+  background: rgba(255, 255, 255, 0.05);
+  color: #fffaf2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.admin_icon_btn:hover,
+.admin_icon_btn.is-active {
+  border-color: #ffbe33;
+  color: #ffbe33;
+}
+
+.admin_notif_popover {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  width: 340px;
+  max-width: 90vw;
+  background: #1c1917;
+  border: 1px solid #d49a3a;
+  border-radius: 12px;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.45);
+  z-index: 1050;
+  padding: 12px;
+}
+
+.admin_notif_pop_head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 8px;
+}
+
+.admin_notif_list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.admin_queue_controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.admin_live_pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(40, 167, 69, 0.15);
+  color: #7ee29a;
+  border: 1px solid rgba(40, 167, 69, 0.35);
+}
+
+.admin_live_pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #28a745;
+}
+
+.admin_order_queue_groups {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.admin_queue_col {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(212, 154, 58, 0.25);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.admin_queue_col_head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3c669;
+}
+
+.admin_queue_card {
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+
+.admin_queue_card.is-long-wait,
+tr.is-long-wait {
+  border-left: 3px solid #dc3545;
+  background: rgba(220, 53, 69, 0.09);
+}
+
+.wait_badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 190, 51, 0.16);
+  color: #ffbe33;
+}
+
+.wait_badge.is-overdue {
+  background: rgba(220, 53, 69, 0.22);
+  color: #ff9aa2;
+}
+
+.admin_fast_actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bb-mobile-bottom-nav {
+  display: none;
+}

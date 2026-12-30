@@ -8,6 +8,9 @@ from .auth_views import (
     CustomerRegisterView,
     LogoutView,
     PasswordChangeView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+    SessionStatusView,
 )
 from .menu_views import (
     AdminMenuCategoryDetailView,
@@ -29,6 +32,8 @@ from .order_views import (
     CustomerCartView,
     CustomerOrderDetailView,
     CustomerOrderListCreateView,
+    CustomerOrderReorderView,
+    OrderReceiptView,
     PublicCafeTableListView,
 )
 from .payment_views import (
@@ -52,6 +57,9 @@ from .booking_views import (
 from .feedback_notification_views import (
     AdminFeedbackDetailView,
     AdminFeedbackListView,
+    AdminNotificationListView,
+    AdminNotificationReadAllView,
+    AdminNotificationReadView,
     CustomerEligibleFeedbackOrdersView,
     CustomerFeedbackListCreateView,
     CustomerNotificationListView,
@@ -71,6 +79,7 @@ from .promo_views import (
     AdminMarkupDetailView,
     AdminMarkupListCreateView,
     CustomerCouponPreviewView,
+    CustomerEligibleCouponsView,
 )
 from .views import HealthCheckView
 
@@ -85,7 +94,10 @@ urlpatterns = [
     path("auth/admin/login/", AdminLoginView.as_view(), name="auth_admin_login"),
     path("auth/logout/", LogoutView.as_view(), name="auth_logout"),
     path("auth/me/", CustomerProfileView.as_view(), name="auth_me"),
+    path("auth/session/", SessionStatusView.as_view(), name="auth_session"),
     path("auth/password-change/", PasswordChangeView.as_view(), name="auth_password_change"),
+    path("auth/password-reset/request/", PasswordResetRequestView.as_view(), name="auth_password_reset_request"),
+    path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view(), name="auth_password_reset_confirm"),
     # Public Read-Only Menu
     path("menu/categories/", PublicMenuCategoryListView.as_view(), name="menu_categories"),
     path("menu/items/", PublicMenuItemListView.as_view(), name="menu_items"),
@@ -103,6 +115,8 @@ urlpatterns = [
     path("cart/items/<int:pk>/", CustomerCartItemDetailView.as_view(), name="cart_item_detail"),
     path("orders/", CustomerOrderListCreateView.as_view(), name="orders"),
     path("orders/<int:pk>/", CustomerOrderDetailView.as_view(), name="order_detail"),
+    path("orders/<int:pk>/reorder/", CustomerOrderReorderView.as_view(), name="order_reorder"),
+    path("orders/<int:pk>/receipt/", OrderReceiptView.as_view(), name="order_receipt"),
     path("admin/orders/", AdminOrderListView.as_view(), name="admin_orders"),
     path("admin/orders/<int:pk>/", AdminOrderDetailView.as_view(), name="admin_order_detail"),
     path("admin/payments/", AdminPaymentListView.as_view(), name="admin_payments"),
@@ -132,6 +146,9 @@ urlpatterns = [
     path("notifications/", CustomerNotificationListView.as_view(), name="notifications"),
     path("notifications/<int:pk>/read/", CustomerNotificationReadView.as_view(), name="notification_read"),
     path("notifications/read-all/", CustomerNotificationReadAllView.as_view(), name="notifications_read_all"),
+    path("admin/notifications/", AdminNotificationListView.as_view(), name="admin_notifications"),
+    path("admin/notifications/<int:pk>/read/", AdminNotificationReadView.as_view(), name="admin_notification_read"),
+    path("admin/notifications/read-all/", AdminNotificationReadAllView.as_view(), name="admin_notifications_read_all"),
     # Admin Dashboard, Customers & Reports
     path("admin/dashboard/", AdminDashboardStatsView.as_view(), name="admin_dashboard"),
     path("admin/customers/", AdminCustomerListView.as_view(), name="admin_customers"),
@@ -139,6 +156,7 @@ urlpatterns = [
     path("admin/reports/export/", AdminReportExportCSVView.as_view(), name="admin_report_export"),
     # Markup & Coupon Management
     path("coupons/apply/", CustomerCouponPreviewView.as_view(), name="coupon_apply"),
+    path("coupons/eligible/", CustomerEligibleCouponsView.as_view(), name="coupons_eligible"),
     path("admin/markups/", AdminMarkupListCreateView.as_view(), name="admin_markups"),
     path("admin/markups/<int:pk>/", AdminMarkupDetailView.as_view(), name="admin_markup_detail"),
     path("admin/coupons/", AdminCouponListCreateView.as_view(), name="admin_coupons"),

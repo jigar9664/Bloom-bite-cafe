@@ -1,0 +1,22 @@
+sequenceDiagram
+    actor C as Customer Browser
+    participant DJ as Django DRF API
+    participant DB as MySQL (InnoDB)
+    actor A as Admin Portal
+
+    Note over C,DB: 1. Table Reservation / Event Booking with Atomic Conflict Locking
+    C->>DJ: GET /api/v1/bookings/availability/?date=...&start_time=...
+    DJ->>DB: Check cafe hours (08:00-22:30 IST) + 15-min buffer
+    DJ-->>C: Available tables & status
+    C->>DJ: POST /api/v1/reservations/ (or /api/v1/events/)
+    DJ->>DB: transaction.atomic() + select_for_update() on CafeTable / EventBooking
+    DJ->>DB: Create PENDING Reservation/EventBooking + Notification
+    DJ-->>C: 201 Created
+
+    Note over A,DB: 2. Admin Confirmation & Customer Feedback
+    A->>DJ: PATCH /api/v1/admin/reservations/<id>/ (status=CONFIRMED)
+    DJ->>DB: Update status + notify Customer
+    A->>DJ: PATCH /api/v1/admin/orders/<id>/ (order_status=COMPLETED)
+    C->>DJ: POST /api/v1/feedback/ (order_id, rating 1-5, review)
+    DJ->>DB: Verify owned COMPLETED order & uniqueness -> save Feedback
+    DJ-->>C: 201 Created

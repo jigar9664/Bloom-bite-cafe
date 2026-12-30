@@ -19,5 +19,8 @@ dist/
 # macOS
 .DS_Store
 
-# Logs
+# Logs & Backups
 *.log
+backups/
+*.sql
+*.tar.gz

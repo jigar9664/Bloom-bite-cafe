@@ -2731,3 +2731,252 @@ class CloudinaryImageManagementTests(TransactionTestCase):
             mock_destroy.assert_called_once_with("bloom_bite/menu/item_2", resource_type="image")
             self.assertEqual(rem.json()["cloudinary_url"], "")
             self.assertIn("/static/", rem.json()["image_url"])
+
+
+class Phase13DashboardAndReportsTests(TransactionTestCase):
+    """Phase 13 Admin Dashboard & Business Reports: accuracy, snapshots, auth, dates, refunds, coupons, and CSV safety."""
+
+    def setUp(self):
+        from .models import CouponRedemption
+        self.CouponRedemption = CouponRedemption
+        call_command("seed_cafe_data")
+        UserModel = get_user_model()
+        self.cust_user = UserModel.objects.create_user(
+            username="p13_cust", email="p13cust@example.com", password="Password123!"
+        )
+        self.customer = Customer.objects.create(
+            user=self.cust_user,
+            customer_code="P13-CUST-1",
+            full_name="=EVIL(1+1) Guest",
+            phone_no="9711111111",
+        )
+        self.admin_user = UserModel.objects.create_user(
+            username="p13_adm", email="p13adm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=self.admin_user,
+            employee_code="EMP-P13-1",
+            role_title="Manager",
+            phone_no="9799999999",
+            is_active=True,
+        )
+
+        self.cust_client = APIClient()
+        self.cust_client.force_authenticate(user=self.cust_user)
+        self.adm_client = APIClient()
+        self.adm_client.force_authenticate(user=self.admin_user)
+
+        self.item = MenuItem.objects.first()
+        self.item.price = Decimal("100.00")
+        self.item.save()
+
+        self.coupon = Coupon.objects.create(
+            code="P13SAVE20",
+            description="Phase 13 Flat 20",
+            discount_type=Coupon.DiscountType.FIXED,
+            discount_value=Decimal("20.00"),
+            min_order_amount=Decimal("0.00"),
+            scope=Coupon.Scope.ALL,
+            valid_from=timezone.now() - timedelta(days=1),
+            valid_until=timezone.now() + timedelta(days=5),
+            is_active=True,
+        )
+
+    def test_phase13_reports_accuracy_snapshots_and_security(self):
+        # 1. Non-admin customer and anonymous users are blocked (403)
+        self.assertEqual(APIClient().get(reverse("api_v1:admin_dashboard")).status_code, 403)
+        self.assertEqual(self.cust_client.get(reverse("api_v1:admin_reports") + "?report_type=orders").status_code, 403)
+        self.assertEqual(
+            self.cust_client.get(reverse("api_v1:admin_report_export") + "?report_type=coupons").status_code, 403
+        )
+
+        # 2. Build realistic orders:
+        # Order A: Completed & Paid, 2x item with 10% markup (base 100 -> unit 110, markup 10/unit => 20 markup), coupon 20 => total 200
+        ord_paid = Order.objects.create(
+            order_number="ORD-P13-PAID",
+            customer=self.customer,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.COMPLETED,
+            subtotal_amount=Decimal("220.00"),
+            discount_amount=Decimal("20.00"),
+            coupon=self.coupon,
+            coupon_code_snapshot="P13SAVE20",
+            total_amount=Decimal("200.00"),
+        )
+        OrderItem.objects.create(
+            order=ord_paid,
+            menu_item=self.item,
+            item_name_snapshot=self.item.name,
+            base_price_snapshot=Decimal("100.00"),
+            markup_percentage_snapshot=Decimal("10.00"),
+            markup_amount_snapshot=Decimal("10.00"),
+            unit_price_snapshot=Decimal("110.00"),
+            quantity=2,
+            line_total=Decimal("220.00"),
+        )
+        Payment.objects.create(
+            order=ord_paid,
+            customer=self.customer,
+            payment_method=Payment.Method.UPI,
+            payment_status=Payment.Status.PAID,
+            amount=Decimal("200.00"),
+            paid_at=timezone.now(),
+        )
+        self.CouponRedemption.objects.create(
+            coupon=self.coupon,
+            customer=self.customer,
+            order=ord_paid,
+            discount_amount=Decimal("20.00"),
+            status=self.CouponRedemption.Status.APPLIED,
+        )
+
+        # Order B: Zero-value (100% discounted) active order, NO Payment record
+        ord_free = Order.objects.create(
+            order_number="ORD-P13-FREE",
+            customer=self.customer,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.PREPARING,
+            subtotal_amount=Decimal("100.00"),
+            discount_amount=Decimal("100.00"),
+            coupon=self.coupon,
+            coupon_code_snapshot="P13SAVE20",
+            total_amount=Decimal("0.00"),
+        )
+        OrderItem.objects.create(
+            order=ord_free,
+            menu_item=self.item,
+            item_name_snapshot=self.item.name,
+            base_price_snapshot=Decimal("100.00"),
+            markup_percentage_snapshot=Decimal("0.00"),
+            markup_amount_snapshot=Decimal("0.00"),
+            unit_price_snapshot=Decimal("100.00"),
+            quantity=1,
+            line_total=Decimal("100.00"),
+        )
+
+        # Order C: Cancelled order with released coupon & refunded payment (must NOT inflate discounts/markup)
+        ord_canc = Order.objects.create(
+            order_number="ORD-P13-CANC",
+            customer=self.customer,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.CANCELLED,
+            subtotal_amount=Decimal("110.00"),
+            discount_amount=Decimal("20.00"),
+            coupon=self.coupon,
+            coupon_code_snapshot="P13SAVE20",
+            total_amount=Decimal("90.00"),
+        )
+        OrderItem.objects.create(
+            order=ord_canc,
+            menu_item=self.item,
+            item_name_snapshot=self.item.name,
+            base_price_snapshot=Decimal("100.00"),
+            markup_percentage_snapshot=Decimal("10.00"),
+            markup_amount_snapshot=Decimal("10.00"),
+            unit_price_snapshot=Decimal("110.00"),
+            quantity=1,
+            line_total=Decimal("110.00"),
+        )
+        Payment.objects.create(
+            order=ord_canc,
+            customer=self.customer,
+            payment_method=Payment.Method.CARD,
+            payment_status=Payment.Status.REFUNDED,
+            amount=Decimal("90.00"),
+        )
+        self.CouponRedemption.objects.create(
+            coupon=self.coupon,
+            customer=self.customer,
+            order=ord_canc,
+            discount_amount=Decimal("20.00"),
+            status=self.CouponRedemption.Status.RELEASED,
+        )
+
+        # Mutate MenuItem.price AFTER orders to prove reports use historical snapshots
+        self.item.price = Decimal("999.00")
+        self.item.save()
+
+        # Future booking & feedback
+        table = CafeTable.objects.first()
+        Reservation.objects.create(
+            reservation_code="RES-P13-1",
+            customer=self.customer,
+            table=table,
+            reservation_date=timezone.localdate() + timedelta(days=1),
+            start_time=time(12, 0),
+            duration_minutes=60,
+            end_time=time(13, 0),
+            guest_count=2,
+            status=Reservation.Status.CONFIRMED,
+        )
+        Feedback.objects.create(
+            feedback_code="FB-P13-1",
+            customer=self.customer,
+            order=ord_paid,
+            rating=5,
+            review="=SUM(1,2) Great brew!",
+            is_published=True,
+        )
+
+        # 3. Verify Dashboard 13A KPIs & 7-day IST chart revenue
+        dash = self.adm_client.get(reverse("api_v1:admin_dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        d = dash.json()
+        self.assertEqual(d["today_revenue"], "200.00")
+        self.assertEqual(d["refunded_total"], "90.00")
+        self.assertEqual(d["total_coupon_discounts"], "120.00")  # 20 + 100, excludes cancelled 20
+        self.assertEqual(d["total_markup_amount"], "20.00")  # 10*2 from ord_paid, excludes cancelled 10
+        self.assertEqual(d["zero_value_orders_count"], 1)
+        self.assertEqual(len(d["daily_sales"]), 7)
+        self.assertEqual(d["daily_sales"][-1]["revenue"], "200.00")
+        self.assertGreaterEqual(len(d["upcoming_bookings_list"]), 1)
+
+        # 4. Verify Reports 13B/13C tabs, historical snapshots, sorting & pagination
+        rep_orders = self.adm_client.get(
+            reverse("api_v1:admin_reports") + "?period=daily&report_type=orders&sort=total_asc&page=1&page_size=2"
+        )
+        self.assertEqual(rep_orders.status_code, 200)
+        ro = rep_orders.json()
+        self.assertEqual(ro["summary"]["collected_revenue"], "200.00")
+        self.assertEqual(ro["summary"]["completed_sales_amount"], "200.00")
+        self.assertEqual(ro["summary"]["refunded_amount"], "90.00")
+        self.assertEqual(ro["summary"]["total_coupon_discounts"], "120.00")
+        self.assertEqual(ro["summary"]["total_markup_amount"], "20.00")
+        self.assertEqual(ro["summary"]["zero_value_orders_count"], 1)
+        self.assertEqual(ro["report_section"]["count"], 3)
+        self.assertEqual(ro["report_section"]["results"][0]["order_number"], "ORD-P13-FREE")
+        self.assertEqual(ro["report_section"]["results"][0]["payment_status"], "SETTLED_FREE")
+
+        # Menu performance uses historical snapshots (100/110, NOT 999)
+        rep_menu = self.adm_client.get(reverse("api_v1:admin_reports") + "?period=daily&report_type=menu")
+        self.assertEqual(rep_menu.status_code, 200)
+        menu_rows = rep_menu.json()["report_section"]["results"]
+        self.assertEqual(len(menu_rows), 1)
+        self.assertEqual(menu_rows[0]["quantity_sold"], 3)  # 2 paid + 1 zero-value active
+        self.assertEqual(menu_rows[0]["selling_total"], "320.00")
+        self.assertEqual(menu_rows[0]["markup_total"], "20.00")
+
+        # Payments, coupons, markups, bookings, feedback tabs
+        for rtype in ("payments", "markups", "coupons", "customers", "bookings", "feedback"):
+            r = self.adm_client.get(reverse("api_v1:admin_reports") + f"?period=monthly&report_type={rtype}")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["report_section"]["type"], rtype)
+            if rtype != "bookings":
+                self.assertGreaterEqual(r.json()["report_section"]["count"], 1)
+
+        # Invalid report_type returns 400
+        self.assertEqual(
+            self.adm_client.get(reverse("api_v1:admin_reports") + "?report_type=invalid_xyz").status_code, 400
+        )
+
+        # 5. CSV export formula-injection safety & PII exclusion
+        for exp_type in ("orders", "customers", "feedback"):
+            csv_resp = self.adm_client.get(
+                reverse("api_v1:admin_report_export") + f"?period=monthly&report_type={exp_type}"
+            )
+            self.assertEqual(csv_resp.status_code, 200)
+            csv_text = csv_resp.content.decode("utf-8")
+            self.assertNotIn("p13cust@example.com", csv_text)
+            self.assertNotIn("9711111111", csv_text)
+            if exp_type in ("customers", "feedback"):
+                self.assertIn("'", csv_text)  # '=EVIL or '=SUM neutralized with leading apostrophe

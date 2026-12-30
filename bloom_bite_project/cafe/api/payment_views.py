@@ -128,6 +128,11 @@ class RazorpayInitiateView(APIView):
                     {"detail": "Cancelled orders cannot be paid."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if order.total_amount <= Decimal("0.00"):
+                return Response(
+                    {"detail": "Zero-value orders are fully discounted and settled without Razorpay payment."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             if Payment.objects.select_for_update().filter(
                 order=order, payment_status=Payment.Status.PAID
             ).exists():

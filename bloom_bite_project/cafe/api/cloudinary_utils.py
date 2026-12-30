@@ -8,8 +8,13 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from PIL import Image, UnidentifiedImageError
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_IMAGE_WIDTH = 4096
+MAX_IMAGE_HEIGHT = 4096
+MAX_IMAGE_PIXELS = 16_000_000  # 16 megapixels
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 ALLOWED_PIL_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
 def configure_cloudinary():
@@ -51,9 +56,22 @@ def validate_uploaded_image(uploaded_file):
     try:
         uploaded_file.seek(0)
         with Image.open(uploaded_file) as img:
-            img.verify()
+            width, height = img.size
             fmt = (img.format or "").upper()
+            if width <= 0 or height <= 0:
+                raise DjangoValidationError("Invalid image dimensions.")
+            if width > MAX_IMAGE_WIDTH or height > MAX_IMAGE_HEIGHT:
+                raise DjangoValidationError(
+                    f"Image dimensions ({width}x{height}) exceed the {MAX_IMAGE_WIDTH}x{MAX_IMAGE_HEIGHT} limit."
+                )
+            if (width * height) > MAX_IMAGE_PIXELS:
+                raise DjangoValidationError("Image exceeds the 16 megapixel maximum limit.")
+            img.verify()
         uploaded_file.seek(0)
+    except DjangoValidationError:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise DjangoValidationError("Image exceeds the 16 megapixel decompression limit.") from exc
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise DjangoValidationError("Invalid or corrupted image file content.") from exc
 

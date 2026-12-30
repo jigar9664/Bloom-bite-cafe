@@ -278,26 +278,32 @@ class CustomerOrderListCreateView(APIView):
 
             method = data["payment_method"]
             is_cash = method == Payment.Method.CASH
-            Payment.objects.create(
-                order=order,
-                customer=customer,
-                payment_method=method,
-                payment_status=Payment.Status.PENDING,
-                transaction_ref=None,
-                amount=total,
-                masked_details=(data.get("masked_details") or method).strip()[:100],
-            )
+            is_zero_payable = total <= Decimal("0.00")
+            if not is_zero_payable:
+                Payment.objects.create(
+                    order=order,
+                    customer=customer,
+                    payment_method=method,
+                    payment_status=Payment.Status.PENDING,
+                    transaction_ref=None,
+                    amount=total,
+                    masked_details=(data.get("masked_details") or method).strip()[:100],
+                )
 
             cart.items.all().delete()
+
+            if is_zero_payable:
+                msg_suffix = " Fully discounted and settled (₹0.00)."
+            elif is_cash:
+                msg_suffix = " Pay at counter when ready."
+            else:
+                msg_suffix = ""
 
             Notification.objects.create(
                 recipient=request.user,
                 notification_type=Notification.Type.ORDER_STATUS,
                 title=f"Order {order.order_number} placed",
-                message=(
-                    f"Your order ({order.order_number}) totaling ₹{total} is Preparing."
-                    + (" Pay at counter when ready." if is_cash else "")
-                ),
+                message=f"Your order ({order.order_number}) totaling ₹{total} is Preparing.{msg_suffix}",
                 related_object_id=order.order_number,
             )
 
@@ -375,19 +381,21 @@ class AdminOrderDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if new_status in {Order.Status.READY, Order.Status.COMPLETED}:
-                order_payments = list(order.payments.select_for_update())
-                has_paid = any(p.payment_status == Payment.Status.PAID for p in order_payments)
-                is_online_order = any(p.payment_method != Payment.Method.CASH for p in order_payments)
-                if is_online_order and not has_paid:
-                    return Response(
-                        {"detail": "Unpaid online orders cannot be fulfilled until Razorpay payment is verified."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if new_status == Order.Status.COMPLETED and not has_paid:
-                    return Response(
-                        {"detail": "Order cannot be marked COMPLETED without a verified PAID payment."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
+                is_zero_settled = order.total_amount <= Decimal("0.00")
+                if not is_zero_settled:
+                    order_payments = list(order.payments.select_for_update())
+                    has_paid = any(p.payment_status == Payment.Status.PAID for p in order_payments)
+                    is_online_order = any(p.payment_method != Payment.Method.CASH for p in order_payments)
+                    if is_online_order and not has_paid:
+                        return Response(
+                            {"detail": "Unpaid online orders cannot be fulfilled until Razorpay payment is verified."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    if new_status == Order.Status.COMPLETED and not has_paid:
+                        return Response(
+                            {"detail": "Order cannot be marked COMPLETED without a verified PAID payment."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
             if new_status != order.order_status:
                 order.order_status = new_status
                 order.save()

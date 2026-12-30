@@ -192,20 +192,31 @@ STATIC_URL = 'static/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+_EMAIL_HOST = os.environ.get('DJANGO_EMAIL_HOST', '').strip()
+_DEFAULT_EMAIL_BACKEND = (
+    'django.core.mail.backends.smtp.EmailBackend'
+    if _EMAIL_HOST or not DEBUG
+    else 'django.core.mail.backends.console.EmailBackend'
+)
+
 MAILERS = {
     'default': {
-        'BACKEND': os.environ.get(
-            'DJANGO_EMAIL_BACKEND',
-            'django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend',
-        ),
-        'HOST': os.environ.get('DJANGO_EMAIL_HOST', '').strip(),
-        'PORT': int(os.environ.get('DJANGO_EMAIL_PORT', '587') or '587'),
-        'USER': os.environ.get('DJANGO_EMAIL_HOST_USER', '').strip(),
-        'PASSWORD': os.environ.get('DJANGO_EMAIL_HOST_PASSWORD', '').strip(),
-        'USE_TLS': os.environ.get('DJANGO_EMAIL_USE_TLS', 'true').strip().lower() in ('1', 'true', 'yes', 'on'),
+        'BACKEND': os.environ.get('DJANGO_EMAIL_BACKEND', _DEFAULT_EMAIL_BACKEND).strip() or _DEFAULT_EMAIL_BACKEND,
+        'OPTIONS': {
+            'host': _EMAIL_HOST,
+            'port': int(os.environ.get('DJANGO_EMAIL_PORT', '587') or '587'),
+            'username': os.environ.get('DJANGO_EMAIL_HOST_USER', '').strip(),
+            'password': os.environ.get('DJANGO_EMAIL_HOST_PASSWORD', '').strip(),
+            'use_tls': os.environ.get('DJANGO_EMAIL_USE_TLS', 'true').strip().lower() in ('1', 'true', 'yes', 'on'),
+            'use_ssl': os.environ.get('DJANGO_EMAIL_USE_SSL', 'false').strip().lower() in ('1', 'true', 'yes', 'on'),
+            'timeout': int(os.environ.get('DJANGO_EMAIL_TIMEOUT', '15') or '15'),
+        },
     },
 }
-DEFAULT_FROM_EMAIL = os.environ.get('DJANGO_DEFAULT_FROM_EMAIL', 'Bloom & Bite Cafe <hello@bloomandbitecafe.in>')
+DEFAULT_FROM_EMAIL = (
+    os.environ.get('DJANGO_DEFAULT_FROM_EMAIL', '').strip()
+    or 'Bloom & Bite Cafe <hello@bloomandbitecafe.in>'
+)
 
 # Shared cache (Redis via DJANGO_REDIS_URL, shared FileBasedCache in production, LocMemCache in dev/test)
 _REDIS_URL = os.environ.get('DJANGO_REDIS_URL', '').strip()
@@ -255,6 +266,7 @@ REST_FRAMEWORK = {
         'checkout': os.environ.get('DRF_THROTTLE_CHECKOUT', '20/min'),
         'availability': os.environ.get('DRF_THROTTLE_AVAILABILITY', '60/min'),
         'password_reset': os.environ.get('DRF_THROTTLE_PASSWORD_RESET', '5/hour'),
+        'otp_verify': os.environ.get('DRF_THROTTLE_OTP_VERIFY', '20/hour'),
     },
     'EXCEPTION_HANDLER': 'cafe.api.exceptions.custom_exception_handler',
 }

@@ -491,6 +491,49 @@
     // Account modal rendering (Profile, Login, Sign Up, Forgot Password, Reset Password)
     var activeAccountTab = "login";
     var pendingResetToken = "";
+    var pendingRegDraft = null;
+    var otpExpireLeft = 0;
+    var otpResendLeft = 0;
+    var otpCountdownTimer = null;
+
+    function stopOtpTimer() {
+        if (otpCountdownTimer) {
+            window.clearInterval(otpCountdownTimer);
+            otpCountdownTimer = null;
+        }
+    }
+
+    function updateOtpTimerLabels() {
+        var mins = Math.floor(otpExpireLeft / 60);
+        var secs = otpExpireLeft % 60;
+        var expText = otpExpireLeft > 0
+            ? ("Expires in " + mins + ":" + (secs < 10 ? "0" : "") + secs)
+            : "Code expired";
+        $("#bbOtpExpireLabel").text(expText);
+        var $resendBtn = $("#bbOtpResendBtn");
+        if ($resendBtn.length) {
+            if (otpResendLeft > 0) {
+                $resendBtn.prop("disabled", true).text("Resend in " + otpResendLeft + "s");
+            } else {
+                $resendBtn.prop("disabled", false).text("Resend Code");
+            }
+        }
+    }
+
+    function startOtpCountdown(expireSec, resendSec) {
+        stopOtpTimer();
+        otpExpireLeft = Number(expireSec || 300);
+        otpResendLeft = Number(resendSec || 60);
+        updateOtpTimerLabels();
+        otpCountdownTimer = window.setInterval(function () {
+            if (otpExpireLeft > 0) { otpExpireLeft -= 1; }
+            if (otpResendLeft > 0) { otpResendLeft -= 1; }
+            updateOtpTimerLabels();
+            if (otpExpireLeft <= 0 && otpResendLeft <= 0) {
+                stopOtpTimer();
+            }
+        }, 1000);
+    }
     function pwdInputHtml(id, placeholder, autocompleteAttr, required) {
         return '' +
             '<div class="bb_pwd_wrap">' +
@@ -516,15 +559,35 @@
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "register") {
+            var d = pendingRegDraft || {};
             content = '' +
                 '<form id="bbRegisterForm" novalidate>' +
-                '  <div class="form-group"><label for="regName">Full Name</label><input id="regName" type="text" class="form-control" required placeholder="Full name"></div>' +
-                '  <div class="form-group"><label for="regEmail">Email</label><input id="regEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
-                '  <div class="form-group"><label for="regPhone">Phone Number</label><input id="regPhone" type="tel" class="form-control" required placeholder="9876543210"></div>' +
-                '  <div class="form-group"><label for="regAddr">City / Area <small class="text-muted">(Optional — Dine-in only)</small></label><input id="regAddr" type="text" class="form-control" placeholder="e.g. Ahmedabad"></div>' +
+                '  <div class="form-group"><label for="regName">Full Name</label><input id="regName" type="text" class="form-control" required placeholder="Full name" value="' + esc(d.full_name || "") + '"></div>' +
+                '  <div class="form-group"><label for="regEmail">Email</label><input id="regEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com" value="' + esc(d.email || "") + '"></div>' +
+                '  <div class="form-group"><label for="regPhone">Phone Number</label><input id="regPhone" type="tel" class="form-control" required placeholder="9876543210" value="' + esc(d.phone_no || "") + '"></div>' +
+                '  <div class="form-group"><label for="regAddr">City / Area <small class="text-muted">(Optional — Dine-in only)</small></label><input id="regAddr" type="text" class="form-control" placeholder="e.g. Ahmedabad" value="' + esc(d.address || "") + '"></div>' +
                 '  <div class="form-group"><label for="regPass">Password</label>' + pwdInputHtml("regPass", "At least 8 characters", "new-password", true) + '</div>' +
-                '  <button type="submit" class="bb_btn_primary w-100">Sign Up</button>' +
+                '  <button type="submit" class="bb_btn_primary w-100" id="bbRegSubmitBtn">Continue &amp; Send OTP</button>' +
                 '  <div class="text-center mt-2" style="font-size:13px;">Already registered? <button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
+                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '</form>';
+        } else if (!currentUser && activeAccountTab === "register_otp") {
+            var regEmail = (pendingRegDraft && pendingRegDraft.email) || "your email";
+            var boxesHtml = [0, 1, 2, 3, 4, 5].map(function (idx) {
+                return '<input type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" class="bb_otp_digit" data-otp-idx="' + idx + '" aria-label="Verification digit ' + (idx + 1) + '"' + (idx === 0 ? ' autocomplete="one-time-code"' : '') + '>';
+            }).join("");
+            content = '' +
+                '<form id="bbRegisterOtpForm" novalidate>' +
+                '  <p class="mb-2" style="font-size:13.5px;color:#3d352e;">Enter the 6-digit code sent to <strong>' + esc(regEmail) + '</strong>.</p>' +
+                '  <div class="bb_otp_grid">' + boxesHtml + '</div>' +
+                '  <div class="bb_otp_meta">' +
+                '    <span id="bbOtpExpireLabel">Expires in 5:00</span>' +
+                '    <div class="d-flex" style="gap:8px;">' +
+                '      <button type="button" class="admin_action_btn" id="bbOtpResendBtn" disabled>Resend in 60s</button>' +
+                '      <button type="button" class="admin_action_btn" id="bbOtpChangeEmailBtn">Change Email</button>' +
+                '    </div>' +
+                '  </div>' +
+                '  <button type="submit" class="bb_btn_primary w-100" id="bbOtpVerifyBtn">Verify &amp; Create Account</button>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "forgot") {
@@ -2434,20 +2497,21 @@
         $(document).on("submit", "#bbRegisterForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbAuthFeedback");
+            var $btn = $("#bbRegSubmitBtn");
             var fullName = $.trim($("#regName").val());
-            var email = $.trim($("#regEmail").val());
+            var email = $.trim($("#regEmail").val()).toLowerCase();
             var phone = $.trim($("#regPhone").val());
             var pw = $("#regPass").val() || "";
             if (!fullName || !email || !phone || !pw) {
-                $fb.removeClass("is-success").addClass("is-error").text("Please fill in your name, email, phone number, and password.");
+                $fb.removeClass("is-success").addClass("is-error").text("Fill in name, email, phone, and password.");
                 return;
             }
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-                $fb.removeClass("is-success").addClass("is-error").text("Please enter a valid email address.");
+                $fb.removeClass("is-success").addClass("is-error").text("Enter a valid email address.");
                 return;
             }
             if (pw.length < 8) {
-                $fb.removeClass("is-success").addClass("is-error").text("Password must be at least 8 characters long.");
+                $fb.removeClass("is-success").addClass("is-error").text("Password must be at least 8 characters.");
                 return;
             }
             var payload = {
@@ -2457,8 +2521,91 @@
                 address: $.trim($("#regAddr").val()) || "Ahmedabad",
                 password: pw
             };
-            apiRequest("POST", "/api/v1/auth/register/", payload)
+            $btn.prop("disabled", true).text("Sending code...");
+            apiRequest("POST", "/api/v1/auth/register/otp/request/", payload)
+                .then(function (res) {
+                    pendingRegDraft = { full_name: fullName, email: email, phone_no: phone, address: payload.address };
+                    activeAccountTab = "register_otp";
+                    renderAccountModal();
+                    startOtpCountdown(res.expires_in_seconds || 300, res.cooldown_seconds || 60);
+                    $(".bb_otp_digit").first().focus();
+                })
+                .catch(function (err) {
+                    $btn.prop("disabled", false).text("Continue & Send OTP");
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                });
+        });
+
+        $(document).on("input", ".bb_otp_digit", function () {
+            var $this = $(this);
+            var clean = ($this.val() || "").replace(/\D/g, "");
+            if (clean.length > 1) {
+                var chars = clean.slice(0, 6).split("");
+                $(".bb_otp_digit").each(function (i) { $(this).val(chars[i] || ""); });
+                $(".bb_otp_digit").eq(Math.min(chars.length - 1, 5)).focus();
+                return;
+            }
+            $this.val(clean);
+            if (clean) {
+                var nextIdx = Number($this.attr("data-otp-idx")) + 1;
+                if (nextIdx < 6) {
+                    $(".bb_otp_digit[data-otp-idx='" + nextIdx + "']").focus();
+                }
+            }
+        });
+
+        $(document).on("keydown", ".bb_otp_digit", function (e) {
+            var idx = Number($(this).attr("data-otp-idx"));
+            if (e.key === "Backspace" && !$(this).val() && idx > 0) {
+                $(".bb_otp_digit[data-otp-idx='" + (idx - 1) + "']").val("").focus();
+            }
+        });
+
+        $(document).on("paste", ".bb_otp_digit", function (e) {
+            var clip = (e.originalEvent && e.originalEvent.clipboardData && e.originalEvent.clipboardData.getData("text")) || "";
+            var digits = clip.replace(/\D/g, "").slice(0, 6);
+            if (digits.length) {
+                e.preventDefault();
+                $(".bb_otp_digit").each(function (i) { $(this).val(digits[i] || ""); });
+                $(".bb_otp_digit").eq(Math.min(digits.length - 1, 5)).focus();
+            }
+        });
+
+        $(document).on("click", "#bbOtpChangeEmailBtn", function () {
+            stopOtpTimer();
+            activeAccountTab = "register";
+            renderAccountModal();
+        });
+
+        $(document).on("click", "#bbOtpResendBtn", function () {
+            var $btn = $(this);
+            var $fb = $("#bbAuthFeedback");
+            $btn.prop("disabled", true).text("Sending...");
+            apiRequest("POST", "/api/v1/auth/register/otp/resend/", {})
+                .then(function (res) {
+                    $fb.removeClass("is-error").addClass("is-success").text(res.detail || "New code sent.");
+                    startOtpCountdown(res.expires_in_seconds || 300, res.cooldown_seconds || 60);
+                })
+                .catch(function (err) {
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                    updateOtpTimerLabels();
+                });
+        });
+
+        $(document).on("submit", "#bbRegisterOtpForm", function (e) {
+            e.preventDefault();
+            var $fb = $("#bbAuthFeedback");
+            var $btn = $("#bbOtpVerifyBtn");
+            var code = $(".bb_otp_digit").map(function () { return $(this).val(); }).get().join("");
+            if (!/^\d{6}$/.test(code)) {
+                $fb.removeClass("is-success").addClass("is-error").text("Enter all 6 digits.");
+                return;
+            }
+            $btn.prop("disabled", true).text("Verifying...");
+            apiRequest("POST", "/api/v1/auth/register/otp/verify/", { otp: code })
                 .then(function (data) {
+                    stopOtpTimer();
+                    pendingRegDraft = null;
                     currentUser = data;
                     activeAccountTab = "profile";
                     renderAccountModal();
@@ -2466,6 +2613,7 @@
                     showToast("Welcome, " + data.full_name + "!");
                 })
                 .catch(function (err) {
+                    $btn.prop("disabled", false).text("Verify & Create Account");
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
                 });
         });

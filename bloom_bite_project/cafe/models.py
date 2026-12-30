@@ -1045,3 +1045,31 @@ class PasswordResetToken(models.Model):
 
     def __str__(self):
         return f"ResetToken({self.user_id}, used={self.used_at is not None})"
+
+
+class PendingRegistration(models.Model):
+    """Session-bound, expiring pending registration with keyed-hash 6-digit email OTP."""
+
+    email = models.EmailField(db_index=True)
+    full_name = models.CharField(max_length=120)
+    phone_no = models.CharField(max_length=20)
+    address = models.CharField(max_length=255, default="Ahmedabad")
+    password_hash = models.CharField(max_length=255)
+    session_token_hash = models.CharField(max_length=64, unique=True)
+    otp_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField(db_index=True)
+    resend_available_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    is_consumed = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "cafe_pending_registration"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["email", "is_consumed", "expires_at"], name="idx_pend_reg_email_exp"),
+        ]
+
+    def __str__(self):
+        return f"PendingReg({self.email}, consumed={self.is_consumed})"

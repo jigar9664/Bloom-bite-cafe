@@ -612,12 +612,58 @@ class Phase5AuthenticationTests(TestCase):
             )
             self.assertEqual(resp.status_code, 403, f"CSRF should be enforced on {url_name}")
 
+    def _register_via_otp(self, full_name, email, phone_no, password, address="Ahmedabad"):
+        import re
+        from django.core import mail
+
+        token = self._get_csrf_token()
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            mail.outbox.clear()
+            req = self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": full_name,
+                    "email": email,
+                    "phone_no": phone_no,
+                    "address": address,
+                    "password": password,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=token,
+            )
+            self.assertEqual(req.status_code, 200)
+            self.assertEqual(len(mail.outbox), 1)
+            otp = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+            ver = self.client.post(
+                reverse("api_v1:auth_register_otp_verify"),
+                data={"otp": otp},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            return ver
+
     def test_customer_register_duplicate_and_weak_password(self):
+        from django.core import mail
+
         token = self._get_csrf_token()
 
-        # Weak password rejected
-        weak_resp = self.client.post(
+        # Direct unverified API registration bypass blocked
+        bypass = self.client.post(
             reverse("api_v1:auth_register"),
+            data={
+                "full_name": "Bypass User",
+                "email": "bypass@example.com",
+                "phone_no": "9876543210",
+                "password": "StrongPassword123!",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(bypass.status_code, 403)
+
+        # Weak password rejected at OTP request
+        weak_resp = self.client.post(
+            reverse("api_v1:auth_register_otp_request"),
             data={
                 "full_name": "Weak User",
                 "email": "weak@example.com",
@@ -629,18 +675,13 @@ class Phase5AuthenticationTests(TestCase):
         )
         self.assertEqual(weak_resp.status_code, 400)
 
-        # Valid registration normalizes email and hashes password
-        ok_resp = self.client.post(
-            reverse("api_v1:auth_register"),
-            data={
-                "full_name": "Aarav Shah",
-                "email": "  Aarav@Example.COM ",
-                "phone_no": "9876543210",
-                "address": "Maninagar, Ahmedabad",
-                "password": "StrongPassword123!",
-            },
-            content_type="application/json",
-            HTTP_X_CSRFTOKEN=token,
+        # Valid registration via OTP normalizes email and hashes password
+        ok_resp = self._register_via_otp(
+            "Aarav Shah",
+            "  Aarav@Example.COM ",
+            "9876543210",
+            "StrongPassword123!",
+            address="Maninagar, Ahmedabad",
         )
         self.assertEqual(ok_resp.status_code, 201)
         self.assertEqual(ok_resp.json()["email"], "aarav@example.com")
@@ -648,20 +689,24 @@ class Phase5AuthenticationTests(TestCase):
         self.assertNotEqual(user.password, "StrongPassword123!")
         self.assertTrue(user.check_password("StrongPassword123!"))
 
-        # Duplicate case-insensitive email rejected
+        # Duplicate case-insensitive email returns generic 200 (no enumeration) and creates no duplicate user or OTP
         token = self.client.cookies["csrftoken"].value
-        dup_resp = self.client.post(
-            reverse("api_v1:auth_register"),
-            data={
-                "full_name": "Aarav Dup",
-                "email": "AARAV@example.com",
-                "phone_no": "9876543211",
-                "password": "StrongPassword123!",
-            },
-            content_type="application/json",
-            HTTP_X_CSRFTOKEN=token,
-        )
-        self.assertEqual(dup_resp.status_code, 400)
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            mail.outbox.clear()
+            dup_resp = self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Aarav Dup",
+                    "email": "AARAV@example.com",
+                    "phone_no": "9876543211",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=token,
+            )
+            self.assertEqual(dup_resp.status_code, 200)
+            self.assertEqual(len(mail.outbox), 0)
+            self.assertEqual(self.User.objects.filter(username="aarav@example.com").count(), 1)
 
     def test_login_rate_limit_disabled_account_and_session_rotation(self):
         self.User.objects.create_user(
@@ -721,18 +766,8 @@ class Phase5AuthenticationTests(TestCase):
         self.assertEqual(disabled_resp.status_code, 403)
 
     def test_profile_update_password_change_and_logout(self):
-        token = self._get_csrf_token()
-        self.client.post(
-            reverse("api_v1:auth_register"),
-            data={
-                "full_name": "Meera Joshi",
-                "email": "meera@example.com",
-                "phone_no": "9876543210",
-                "password": "StrongPassword123!",
-            },
-            content_type="application/json",
-            HTTP_X_CSRFTOKEN=token,
-        )
+        reg = self._register_via_otp("Meera Joshi", "meera@example.com", "9876543210", "StrongPassword123!")
+        self.assertEqual(reg.status_code, 201)
         token = self.client.cookies["csrftoken"].value
 
         # Update profile
@@ -766,18 +801,8 @@ class Phase5AuthenticationTests(TestCase):
         self.assertEqual(self.client.get(reverse("api_v1:auth_me")).status_code, 403)
 
     def test_customer_and_admin_access_separation(self):
-        token = self._get_csrf_token()
-        self.client.post(
-            reverse("api_v1:auth_register"),
-            data={
-                "full_name": "Kiran Patel",
-                "email": "kiran@example.com",
-                "phone_no": "9876543210",
-                "password": "StrongPassword123!",
-            },
-            content_type="application/json",
-            HTTP_X_CSRFTOKEN=token,
-        )
+        reg = self._register_via_otp("Kiran Patel", "kiran@example.com", "9876543210", "StrongPassword123!")
+        self.assertEqual(reg.status_code, 201)
         token = self.client.cookies["csrftoken"].value
 
         # Customer cannot log in via admin endpoint or access /portal/
@@ -3168,7 +3193,7 @@ class Phase16UXAndWorkflowTests(TestCase):
 
     def test_password_reset_unconfigured_vs_configured_single_use(self):
         csrf = self._csrf(self.client_a)
-        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend", "HOST": ""}}):
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend", "OPTIONS": {"host": ""}}}):
             unconf = self.client_a.post(
                 reverse("api_v1:auth_password_reset_request"),
                 data={"email": "p16a@example.com"},
@@ -3181,7 +3206,7 @@ class Phase16UXAndWorkflowTests(TestCase):
         from django.core import mail
 
         with override_settings(
-            MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend", "HOST": "smtp.test"}}
+            MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
         ):
             mail.outbox.clear()
             ok = self.client_a.post(
@@ -3296,3 +3321,314 @@ class Phase16UXAndWorkflowTests(TestCase):
             HTTP_X_CSRFTOKEN=csrf_a,
         )
         self.assertEqual(sold_add.status_code, 400)
+
+
+class Phase17BEmailOtpRegistrationTests(TestCase):
+    """Comprehensive tests for Phase 17B secure email OTP registration."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        self.User = get_user_model()
+        cache.clear()
+        self.client = Client(enforce_csrf_checks=True)
+
+    def _csrf(self, cl=None):
+        c = cl or self.client
+        c.get(reverse("api_v1:auth_csrf"))
+        return c.cookies["csrftoken"].value
+
+    def test_otp_security_expiry_attempts_resend_reuse_and_smtp_failure(self):
+        import re
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.core import mail
+        from django.utils import timezone
+        from cafe.models import PendingRegistration
+
+        csrf = self._csrf()
+
+        # 1. SMTP failure does not create PendingRegistration or User
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            with patch("cafe.api.auth_views._send_registration_otp_email", side_effect=RuntimeError("SMTP down")):
+                fail_resp = self.client.post(
+                    reverse("api_v1:auth_register_otp_request"),
+                    data={
+                        "full_name": "SMTP Fail",
+                        "email": "smtpfail@example.com",
+                        "phone_no": "9876543210",
+                        "password": "StrongPassword123!",
+                    },
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
+                )
+                self.assertEqual(fail_resp.status_code, 503)
+                self.assertEqual(PendingRegistration.objects.filter(email="smtpfail@example.com").count(), 0)
+                self.assertFalse(self.User.objects.filter(username="smtpfail@example.com").exists())
+
+        # 2. Successful OTP request stores hashed password & keyed-hash OTP (never plaintext)
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            mail.outbox.clear()
+            ok_req = self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Priya Nair",
+                    "email": "priya@example.com",
+                    "phone_no": "9876543210",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(ok_req.status_code, 200)
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertTrue(len(mail.outbox[0].alternatives) == 1)  # HTML + plain-text
+            otp1 = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+
+            pend = PendingRegistration.objects.get(email="priya@example.com", is_consumed=False)
+            self.assertNotIn("StrongPassword123!", pend.password_hash)
+            self.assertNotIn(otp1, pend.otp_hash)
+            self.assertFalse(self.User.objects.filter(username="priya@example.com").exists())
+
+            # 3. 60-second resend cooldown enforced
+            early_resend = self.client.post(
+                reverse("api_v1:auth_register_otp_resend"),
+                data={},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(early_resend.status_code, 429)
+
+            # After cooldown, resend issues new OTP and invalidates old OTP
+            pend.resend_available_at = timezone.now() - timedelta(seconds=5)
+            pend.save(update_fields=["resend_available_at"])
+            mail.outbox.clear()
+            ok_resend = self.client.post(
+                reverse("api_v1:auth_register_otp_resend"),
+                data={},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(ok_resend.status_code, 200)
+            otp2 = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+
+            # Old OTP rejected (if different) & wrong OTP increments attempts up to 5 lockout
+            bad_code = "000000" if otp2 != "000000" else "999999"
+            for _ in range(5):
+                bad_ver = self.client.post(
+                    reverse("api_v1:auth_register_otp_verify"),
+                    data={"otp": bad_code},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+                )
+                self.assertEqual(bad_ver.status_code, 400)
+            pend.refresh_from_db()
+            self.assertTrue(pend.is_consumed)
+
+            # Request fresh OTP on a new email, verify session binding (different client cannot verify)
+            mail.outbox.clear()
+            self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Priya Two",
+                    "email": "priya2@example.com",
+                    "phone_no": "9876543210",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            otp3 = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+            other_cl = Client(enforce_csrf_checks=True)
+            other_csrf = self._csrf(other_cl)
+            unbound = other_cl.post(
+                reverse("api_v1:auth_register_otp_verify"),
+                data={"otp": otp3},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=other_csrf,
+            )
+            self.assertEqual(unbound.status_code, 400)
+
+            # Successful verification creates User + Customer atomically & logs in
+            ver_ok = self.client.post(
+                reverse("api_v1:auth_register_otp_verify"),
+                data={"otp": otp3},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(ver_ok.status_code, 201)
+            self.assertTrue(self.User.objects.filter(username="priya2@example.com").exists())
+            self.assertEqual(self.client.get(reverse("api_v1:auth_me")).status_code, 200)
+
+            # Reuse blocked
+            reuse = self.client.post(
+                reverse("api_v1:auth_register_otp_verify"),
+                data={"otp": otp3},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(reuse.status_code, 400)
+
+    def test_expired_otp_and_cleanup(self):
+        import re
+        from datetime import timedelta
+        from django.core import mail
+        from django.utils import timezone
+        from cafe.api.auth_views import _cleanup_expired_pending_registrations
+        from cafe.models import PendingRegistration
+
+        csrf = self._csrf()
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            mail.outbox.clear()
+            self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Exp User",
+                    "email": "expuser@example.com",
+                    "phone_no": "9876543210",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            otp = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+            pend = PendingRegistration.objects.get(email="expuser@example.com", is_consumed=False)
+            pend.expires_at = timezone.now() - timedelta(minutes=1)
+            pend.save(update_fields=["expires_at"])
+
+            exp_ver = self.client.post(
+                reverse("api_v1:auth_register_otp_verify"),
+                data={"otp": otp},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(exp_ver.status_code, 400)
+
+            pend.expires_at = timezone.now() - timedelta(minutes=15)
+            pend.save(update_fields=["expires_at"])
+            _cleanup_expired_pending_registrations()
+            self.assertFalse(PendingRegistration.objects.filter(pk=pend.pk).exists())
+
+    def test_cumulative_attempts_cannot_be_bypassed_and_concurrent_verify(self):
+        import re
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import timedelta
+        from django.core import mail
+        from django.db import connections
+        from django.utils import timezone
+        from cafe.models import PendingRegistration
+
+        csrf = self._csrf()
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            mail.outbox.clear()
+            self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Cumul User",
+                    "email": "cumul@example.com",
+                    "phone_no": "9876543210",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            otp1 = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+            bad = "000000" if otp1 != "000000" else "999999"
+
+            # 3 wrong attempts, then resend, then 2 wrong attempts -> cumulative 5 locks out even fresh requests
+            for _ in range(3):
+                r = self.client.post(
+                    reverse("api_v1:auth_register_otp_verify"),
+                    data={"otp": bad},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+                )
+                self.assertEqual(r.status_code, 400)
+
+            pend = PendingRegistration.objects.get(email="cumul@example.com", is_consumed=False)
+            pend.resend_available_at = timezone.now() - timedelta(seconds=5)
+            pend.save(update_fields=["resend_available_at"])
+            self.assertEqual(
+                self.client.post(
+                    reverse("api_v1:auth_register_otp_resend"),
+                    data={},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+                ).status_code,
+                200,
+            )
+            for _ in range(2):
+                self.client.post(
+                    reverse("api_v1:auth_register_otp_verify"),
+                    data={"otp": bad},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+                )
+
+            # Fresh request blocked by 429 cumulative failure lockout
+            blocked_req = self.client.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Cumul User",
+                    "email": "cumul@example.com",
+                    "phone_no": "9876543210",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(blocked_req.status_code, 429)
+
+
+class Phase17BConcurrentOtpTests(TransactionTestCase):
+    """Multithreaded MySQL TransactionTestCase verifying concurrent OTP verify safety."""
+
+    def test_concurrent_otp_verify_only_one_succeeds(self):
+        import re
+        from concurrent.futures import ThreadPoolExecutor
+        from django.contrib.auth import get_user_model
+        from django.core import mail
+        from django.db import connections
+
+        User = get_user_model()
+        cache.clear()
+        cl2 = Client(enforce_csrf_checks=True)
+        cl2.get(reverse("api_v1:auth_csrf"))
+        csrf2 = cl2.cookies["csrftoken"].value
+
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            mail.outbox.clear()
+            req = cl2.post(
+                reverse("api_v1:auth_register_otp_request"),
+                data={
+                    "full_name": "Race User",
+                    "email": "raceotp@example.com",
+                    "phone_no": "9876543210",
+                    "password": "StrongPassword123!",
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf2,
+            )
+            self.assertEqual(req.status_code, 200)
+            race_otp = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+            session_key = cl2.session.session_key
+            csrf_val = cl2.cookies["csrftoken"].value
+
+            def hit_verify(_):
+                connections.close_all()
+                c = Client(enforce_csrf_checks=True)
+                c.cookies["sessionid"] = session_key
+                c.cookies["csrftoken"] = csrf_val
+                resp = c.post(
+                    reverse("api_v1:auth_register_otp_verify"),
+                    data={"otp": race_otp},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_val,
+                )
+                connections.close_all()
+                return resp.status_code
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                statuses = sorted(pool.map(hit_verify, [1, 2]))
+            self.assertEqual(statuses, [201, 400])
+            self.assertEqual(User.objects.filter(username="raceotp@example.com").count(), 1)

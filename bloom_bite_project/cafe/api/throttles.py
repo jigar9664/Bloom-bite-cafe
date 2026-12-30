@@ -30,3 +30,7 @@ class AvailabilityRateThrottle(_ScopedUserOrIPThrottle):
 
 class PasswordResetRateThrottle(_ScopedUserOrIPThrottle):
     scope = "password_reset"
+
+
+class OtpVerifyRateThrottle(_ScopedUserOrIPThrottle):
+    scope = "otp_verify"

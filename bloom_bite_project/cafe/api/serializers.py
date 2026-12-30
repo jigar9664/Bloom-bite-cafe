@@ -56,6 +56,23 @@ class CustomerRegisterSerializer(serializers.Serializer):
         return value
 
 
+class RegisterOtpRequestSerializer(serializers.Serializer):
+    """Validate registration payload without leaking whether email is already registered."""
+
+    full_name = serializers.CharField(max_length=120)
+    email = serializers.EmailField(max_length=254)
+    phone_no = serializers.CharField(max_length=15, validators=[_PHONE_VALIDATOR])
+    address = serializers.CharField(max_length=255, required=False, default="Ahmedabad", allow_blank=True)
+    password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_email(self, value):
+        return normalize_email(value)
+
+    def validate_password(self, value):
+        validate_password(value)
+        return value
+
+
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
     password = serializers.CharField(write_only=True)
@@ -677,3 +694,10 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
             raise serializers.ValidationError({"confirm_password": "New passwords do not match."})
         validate_password(attrs["new_password"])
         return attrs
+
+
+class RegisterOtpVerifySerializer(serializers.Serializer):
+    otp = serializers.RegexField(
+        regex=r"^\d{6}$",
+        error_messages={"invalid": "Enter the 6-digit verification code."},
+    )

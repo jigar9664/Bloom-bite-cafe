@@ -32,3 +32,26 @@ class IsCafeAdmin(BasePermission):
             and hasattr(user, "admin_profile")
             and user.admin_profile.is_active
         )
+
+
+class IsCafeStaff(BasePermission):
+    """Allow access to active operational floor staff (without Django admin privileges) or active cafe admins."""
+
+    message = "Active cafe floor staff access is required."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        is_floor_staff = (
+            not user.is_staff
+            and not user.is_superuser
+            and hasattr(user, "staff_profile")
+            and user.staff_profile.is_active
+        )
+        is_admin = (
+            user.is_staff
+            and hasattr(user, "admin_profile")
+            and user.admin_profile.is_active
+        )
+        return bool(is_floor_staff or is_admin)

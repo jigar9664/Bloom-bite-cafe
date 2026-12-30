@@ -4032,3 +4032,268 @@ class Phase17EEmailQueueConcurrencyAndAuditTests(TransactionTestCase):
         self.assertEqual(email_row.status, OutboundEmail.Status.FAILED)
         self.assertEqual(email_row.attempts, 3)
         self.assertIn("Simulated SMTP outage", email_row.last_error)
+
+
+class Phase18BFloorModelsAndStaffRoleTests(TransactionTestCase):
+    """Phase 18B: Floor models, constraints, role isolation, PIN hashing, holds, and concurrency."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+
+    def test_staff_role_isolation_and_create_cafe_staff_command(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory
+        from cafe.api.permissions import IsCafeAdmin, IsCafeStaff
+        from cafe.models import StaffMember
+
+        User = get_user_model()
+        call_command(
+            "create_cafe_staff",
+            email="staff18b@bloomandbitecafe.in",
+            full_name="Floor Host",
+            phone="9876501122",
+            role="HOST",
+            staff_code="STF-18B",
+            password="StaffStrong!12345",
+        )
+        staff_user = User.objects.get(email="staff18b@bloomandbitecafe.in")
+        self.assertFalse(staff_user.is_staff)
+        self.assertFalse(staff_user.is_superuser)
+        self.assertTrue(staff_user.staff_profile.is_active)
+
+        factory = APIRequestFactory()
+        req = factory.get("/")
+        req.user = staff_user
+        self.assertTrue(IsCafeStaff().has_permission(req, None))
+        self.assertFalse(IsCafeAdmin().has_permission(req, None))
+
+        # Cannot grant Django admin privileges to a StaffMember
+        admin_user = User.objects.create_user(
+            username="badstaff@example.com",
+            email="badstaff@example.com",
+            password="StrongPass!123",
+            is_staff=True,
+        )
+        with self.assertRaises(ValidationError):
+            StaffMember.objects.create(
+                user=admin_user,
+                staff_code="STF-BAD",
+                full_name="Bad Staff",
+            )
+
+    def test_pin_hashing_state_transitions_hold_reconciliation_and_protection_window(self):
+        from datetime import datetime, timedelta
+        from decimal import Decimal
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+        from cafe.floor_state import (
+            activate_walkin_session,
+            confirm_table_cleaned,
+            create_table_hold,
+            reconcile_expired_holds,
+            release_table_to_cleaning,
+            request_departure,
+        )
+        from cafe.models import (
+            CafeTable,
+            Customer,
+            DiningSession,
+            MenuItem,
+            Order,
+            OrderItem,
+            Payment,
+            Reservation,
+            StaffMember,
+            TableServiceRequest,
+            WaitlistEntry,
+        )
+
+        User = get_user_model()
+        staff_user = User.objects.create_user(
+            username="waiter18b@example.com",
+            email="waiter18b@example.com",
+            password="StaffStrong!123",
+            is_staff=False,
+        )
+        StaffMember.objects.create(user=staff_user, staff_code="STF-W1", full_name="Waiter One")
+
+        cust_user = User.objects.create_user(
+            username="guest18b@example.com",
+            email="guest18b@example.com",
+            password="CustStrong!123",
+        )
+        cust = Customer.objects.create(
+            user=cust_user,
+            customer_code="CUST-18B",
+            full_name="Guest 18B",
+            phone_no="9876540001",
+        )
+
+        self.assertEqual(CafeTable.objects.count(), 16)
+        self.assertEqual(sum(CafeTable.objects.values_list("capacity", flat=True)), 40)
+
+        solo_table = CafeTable.objects.get(table_label="Table 1")
+        token = solo_table.ensure_qr_token()
+        self.assertTrue(len(token) >= 16)
+
+        # 1. 5-minute HOLD + 6-digit HMAC PIN (never plaintext)
+        hold_sess, raw_pin = create_table_hold(solo_table.id, guest_count=1, customer=cust)
+        self.assertEqual(len(raw_pin), 6)
+        self.assertNotEqual(hold_sess.pin_hash, raw_pin)
+        self.assertTrue(hold_sess.verify_pin(raw_pin))
+        self.assertFalse(hold_sess.verify_pin("000000"))
+        solo_table.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.HELD)
+
+        # Regenerate PIN securely
+        new_pin = hold_sess.issue_pin()
+        self.assertTrue(hold_sess.verify_pin(new_pin))
+        self.assertFalse(hold_sess.verify_pin(raw_pin))
+
+        # Expire unpaid HOLD -> returns table to AVAILABLE
+        DiningSession.objects.filter(pk=hold_sess.pk).update(
+            hold_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        self.assertEqual(reconcile_expired_holds(table=solo_table), 1)
+        hold_sess.refresh_from_db()
+        solo_table.refresh_from_db()
+        self.assertEqual(hold_sess.status, DiningSession.Status.EXPIRED)
+        self.assertIsNone(hold_sess.active_table_lock_id)
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+        # Expired HOLD with PAID order promotes to ACTIVE instead of dropping table
+        paid_hold, _ = create_table_hold(solo_table.id, guest_count=1, customer=cust)
+        item = MenuItem.objects.first()
+        ord_obj = Order.objects.create(
+            order_number="ORD-18BHOLD",
+            customer=cust,
+            table=solo_table,
+            service_type=Order.ServiceType.DINE_IN,
+            dining_session=paid_hold,
+            subtotal_amount=item.price,
+            total_amount=item.price,
+        )
+        OrderItem.objects.create(
+            order=ord_obj,
+            menu_item=item,
+            item_name_snapshot=item.name,
+            unit_price_snapshot=item.price,
+            quantity=1,
+            line_total=item.price,
+        )
+        Payment.objects.create(
+            order=ord_obj,
+            customer=cust,
+            payment_method=Payment.Method.UPI,
+            payment_status=Payment.Status.PAID,
+            transaction_ref="pay_18b_test",
+            amount=item.price,
+        )
+        DiningSession.objects.filter(pk=paid_hold.pk).update(
+            hold_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        reconcile_expired_holds(table=solo_table)
+        paid_hold.refresh_from_db()
+        solo_table.refresh_from_db()
+        self.assertEqual(paid_hold.status, DiningSession.Status.ACTIVE)
+        self.assertIsNone(paid_hold.hold_expires_at)
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.OCCUPIED)
+
+        # Multiple orders under one DiningSession + departure -> cleaning -> available
+        ord_obj_2 = Order.objects.create(
+            order_number="ORD-18B2",
+            customer=cust,
+            table=solo_table,
+            service_type=Order.ServiceType.DINE_IN,
+            dining_session=paid_hold,
+            subtotal_amount=item.price,
+            total_amount=item.price,
+        )
+        self.assertEqual(paid_hold.orders.count(), 2)
+        TableServiceRequest.objects.create(
+            dining_session=paid_hold,
+            table=solo_table,
+            customer=cust,
+            request_type=TableServiceRequest.RequestType.WATER,
+        )
+        request_departure(paid_hold.id, customer=cust)
+        solo_table.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.DEPARTURE_REQUESTED)
+
+        release_table_to_cleaning(paid_hold.id, staff_user=staff_user)
+        solo_table.refresh_from_db()
+        paid_hold.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.CLEANING)
+        self.assertEqual(paid_hold.status, DiningSession.Status.CLOSED)
+        self.assertIsNone(paid_hold.active_table_lock_id)
+
+        confirm_table_cleaned(solo_table.id, staff_user=staff_user)
+        solo_table.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+        # Historical order without dining_session preserved
+        hist_ord = Order.objects.create(
+            order_number="ORD-HIST18B",
+            customer=cust,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            subtotal_amount=Decimal("100.00"),
+            total_amount=Decimal("100.00"),
+        )
+        self.assertIsNone(hist_ord.dining_session)
+
+        # WaitlistEntry works without fabricated wait-time estimate
+        wl = WaitlistEntry.objects.create(
+            customer=cust,
+            guest_name="Walk-in Guest",
+            phone_no="9876540001",
+            party_size=2,
+        )
+        self.assertEqual(wl.status, WaitlistEntry.Status.WAITING)
+
+        # 75-minute reservation protection window blocks walk-in seating (deterministic 10:00 AM IST)
+        from unittest.mock import patch
+        table_4 = CafeTable.objects.get(table_label="Table 11")
+        future_day = timezone.localdate() + timedelta(days=2)
+        tz = timezone.get_current_timezone()
+        mock_now = timezone.make_aware(datetime.combine(future_day, datetime.strptime("10:00", "%H:%M").time()), tz)
+        Reservation.objects.create(
+            reservation_code="RES-18BPROT",
+            customer=cust,
+            table=table_4,
+            reservation_date=future_day,
+            start_time=datetime.strptime("10:45", "%H:%M").time(),
+            duration_minutes=60,
+            end_time=datetime.strptime("11:45", "%H:%M").time(),
+            guest_count=4,
+            status=Reservation.Status.CONFIRMED,
+        )
+        with patch("cafe.floor_state.timezone.localtime", return_value=mock_now):
+            with self.assertRaises(ValidationError):
+                activate_walkin_session(table_4.id, guest_count=4, assigned_by=staff_user)
+
+    def test_concurrent_table_hold_allows_only_one_live_session(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connections
+        from cafe.floor_state import create_table_hold
+        from cafe.models import CafeTable, DiningSession
+
+        table_2 = CafeTable.objects.get(table_label="Table 5")
+        results = []
+
+        def worker():
+            try:
+                create_table_hold(table_2.id, guest_count=2)
+                results.append("ok")
+            except Exception:
+                results.append("conflict")
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: worker(), range(2)))
+
+        self.assertEqual(sorted(results), ["conflict", "ok"])
+        self.assertEqual(
+            DiningSession.objects.filter(table=table_2, status__in=DiningSession.LIVE_STATUSES).count(),
+            1,
+        )

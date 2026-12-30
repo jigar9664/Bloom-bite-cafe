@@ -82,7 +82,10 @@ class PublicMenuItemDetailView(APIView):
 
     def get(self, request, pk):
         item = get_object_or_404(MenuItem.objects.select_related("category"), pk=pk, category__is_active=True)
-        return Response(MenuItemSerializer(item).data, status=status.HTTP_200_OK)
+        return Response(
+            MenuItemSerializer(item, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )
 
 
 class AdminMenuCategoryListCreateView(APIView):
@@ -158,7 +161,10 @@ class AdminMenuItemDetailView(APIView):
 
     def get(self, request, pk):
         item = get_object_or_404(MenuItem.objects.select_related("category"), pk=pk)
-        return Response(MenuItemSerializer(item).data, status=status.HTTP_200_OK)
+        return Response(
+            MenuItemSerializer(item, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )
 
     def patch(self, request, pk):
         item = get_object_or_404(MenuItem.objects.select_related("category"), pk=pk)

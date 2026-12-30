@@ -198,23 +198,6 @@
             .catch(function () { customerOrders = []; return []; });
     }
 
-    function readStore(key, fallback) {
-        try {
-            var raw = localStorage.getItem(key);
-            return raw ? JSON.parse(raw) : fallback;
-        } catch (err) {
-            return fallback;
-        }
-    }
-
-    function writeStore(key, value) {
-        try {
-            localStorage.setItem(key, JSON.stringify(value));
-        } catch (err) {
-            /* ignore storage quota errors in demo mode */
-        }
-    }
-
     function esc(str) {
         return $("<div>").text(str == null ? "" : String(str)).html();
     }
@@ -681,7 +664,8 @@
                         ? '<span class="item_avail">Available</span>'
                         : '<span class="item_avail is-out">Sold out</span>';
                     var disabledAttrs = it.is_available ? "" : ' aria-disabled="true" style="opacity:0.45;"';
-                    var priceNum = Math.round(Number(it.selling_price || it.price || 0));
+                    var priceVal = Number(it.selling_price || it.price || 0);
+                    var priceText = formatINR(priceVal);
                     return '' +
                         '<div class="col-6 menu-item-col ' + esc(it.category_slug) + '">' +
                         '  <div class="box">' +
@@ -689,10 +673,10 @@
                         '    <div class="detail-box">' +
                         '      <div class="item_meta_row"><h5>' + esc(it.name) + '</h5>' + availBadge + '</div>' +
                         '      <p>' + esc(it.description) + '</p>' +
-                        '      <div class="options"><h6>&#8377;' + priceNum + '</h6>' +
+                        '      <div class="options"><h6>' + priceText + '</h6>' +
                         '        <div class="option_actions">' +
-                        '          <button type="button" class="menu_buy_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceNum + '" aria-label="Buy ' + esc(it.name) + ' now"' + disabledAttrs + '>Buy</button>' +
-                        '          <a href="#" class="menu_demo_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceNum + '" aria-label="Add ' + esc(it.name) + ' to cart"' + disabledAttrs + '><i class="fa fa-shopping-cart" aria-hidden="true"></i></a>' +
+                        '          <button type="button" class="menu_buy_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceVal + '" aria-label="Buy ' + esc(it.name) + ' now"' + disabledAttrs + '>Buy</button>' +
+                        '          <a href="#" class="menu_demo_btn" data-item-id="' + it.id + '" data-item="' + esc(it.name) + '" data-price="' + priceVal + '" aria-label="Add ' + esc(it.name) + ' to cart"' + disabledAttrs + '><i class="fa fa-shopping-cart" aria-hidden="true"></i></a>' +
                         '        </div>' +
                         '      </div>' +
                         '    </div>' +

@@ -473,6 +473,10 @@ class AdminReportExportCSVView(APIView):
             ]
         )
 
+        def _csv_safe(val):
+            s = str(val)
+            return ("'" + s) if s and s[0] in ("=", "+", "-", "@") else s
+
         total_collected = Decimal("0.00")
         total_refunded = Decimal("0.00")
         for p in payments:
@@ -483,13 +487,13 @@ class AdminReportExportCSVView(APIView):
             total_refunded += refunded
             writer.writerow(
                 [
-                    p.order.order_number,
-                    p.customer.customer_code,
+                    _csv_safe(p.order.order_number),
+                    _csv_safe(p.customer.customer_code),
                     ist_date,
-                    p.order.service_type,
-                    p.order.order_status,
-                    p.payment_method,
-                    p.payment_status,
+                    _csv_safe(p.order.service_type),
+                    _csv_safe(p.order.order_status),
+                    _csv_safe(p.payment_method),
+                    _csv_safe(p.payment_status),
                     f"{collected:.2f}",
                     f"{refunded:.2f}",
                 ]

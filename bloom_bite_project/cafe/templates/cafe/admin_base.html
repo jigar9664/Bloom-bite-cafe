@@ -65,6 +65,18 @@
           </a>
         </li>
         <li>
+          <a href="{% url 'cafe:admin_markups' %}" class="admin_nav_link{% if request.resolver_match.url_name == 'admin_markups' %} is-active{% endif %}">
+            <i class="fa fa-percent" aria-hidden="true"></i>
+            <span>Markups</span>
+          </a>
+        </li>
+        <li>
+          <a href="{% url 'cafe:admin_coupons' %}" class="admin_nav_link{% if request.resolver_match.url_name == 'admin_coupons' %} is-active{% endif %}">
+            <i class="fa fa-ticket" aria-hidden="true"></i>
+            <span>Coupons</span>
+          </a>
+        </li>
+        <li>
           <a href="{% url 'cafe:admin_payments' %}" class="admin_nav_link{% if request.resolver_match.url_name == 'admin_payments' %} is-active{% endif %}">
             <i class="fa fa-credit-card" aria-hidden="true"></i>
             <span>Payments</span>

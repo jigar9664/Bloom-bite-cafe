@@ -1,0 +1,83 @@
+{% extends 'cafe/admin_base.html' %}
+
+{% block title %}Markup Management | Bloom &amp; Bite Admin{% endblock %}
+
+{% block admin_content %}
+  <div class="admin_page_header">
+    <div>
+      <h1>Markup Management</h1>
+      <p>Configure percentage markups. Priority: <strong>Item-wise &gt; Category-wise &gt; Global</strong> (never stacked).</p>
+    </div>
+  </div>
+
+  <div class="bb_record_card mb-4">
+    <h2 style="font-size:1.25rem;margin-bottom:12px;">Add Markup Rule</h2>
+    <form id="adminMarkupForm" novalidate>
+      <div class="row">
+        <div class="col-md-3 form-group mb-2">
+          <label for="mkName">Rule Name</label>
+          <input id="mkName" type="text" class="form-control" required placeholder="e.g. Weekend Coffee +10%">
+        </div>
+        <div class="col-md-2 form-group mb-2">
+          <label for="mkScope">Scope</label>
+          <select id="mkScope" class="form-control">
+            <option value="GLOBAL">Global</option>
+            <option value="CATEGORY">Category-wise</option>
+            <option value="ITEM">Item-wise</option>
+          </select>
+        </div>
+        <div class="col-md-3 form-group mb-2" id="mkCategoryWrap" style="display:none;">
+          <label for="mkCategory">Target Category</label>
+          <select id="mkCategory" class="form-control"></select>
+        </div>
+        <div class="col-md-3 form-group mb-2" id="mkItemWrap" style="display:none;">
+          <label for="mkItem">Target Menu Item</label>
+          <select id="mkItem" class="form-control"></select>
+        </div>
+        <div class="col-md-2 form-group mb-2">
+          <label for="mkPercent">Markup (%)</label>
+          <input id="mkPercent" type="number" step="0.01" min="0" max="200" class="form-control" required placeholder="10">
+        </div>
+        <div class="col-md-2 form-group mb-2 d-flex align-items-end">
+          <button type="submit" class="bb_btn_primary w-100 btn-sm">Add Rule</button>
+        </div>
+      </div>
+      <div id="adminMarkupFeedback" class="booking_feedback" role="status" aria-live="polite"></div>
+    </form>
+  </div>
+
+  <h2 style="font-size:1.35rem;margin-bottom:10px;">Configured Markup Rules</h2>
+  <div class="data_table_wrap mb-4">
+    <table class="admin_table">
+      <thead>
+        <tr>
+          <th>Rule Name</th>
+          <th>Scope</th>
+          <th>Target</th>
+          <th>Markup %</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="adminMarkupRulesTbody"></tbody>
+    </table>
+  </div>
+
+  <h2 style="font-size:1.35rem;margin-bottom:10px;">Live Menu Price Breakdown (Base + Highest-Priority Markup)</h2>
+  <div class="data_table_wrap">
+    <table class="admin_table">
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Menu Item</th>
+          <th>Category</th>
+          <th>Base Price (&#8377;)</th>
+          <th>Applied Markup</th>
+          <th>Markup Amt (&#8377;)</th>
+          <th>Final Selling Price (&#8377;)</th>
+        </tr>
+      </thead>
+      <tbody id="adminMarkupPreviewTbody"></tbody>
+    </table>
+  </div>
+{% endblock %}

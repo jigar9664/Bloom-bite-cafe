@@ -82,3 +82,11 @@ def admin_feedback(request):
 
 def admin_reports(request):
     return _render_cafe_admin(request, "cafe/admin_reports.html")
+
+
+def admin_markups(request):
+    return _render_cafe_admin(request, "cafe/admin_markups.html")
+
+
+def admin_coupons(request):
+    return _render_cafe_admin(request, "cafe/admin_coupons.html")

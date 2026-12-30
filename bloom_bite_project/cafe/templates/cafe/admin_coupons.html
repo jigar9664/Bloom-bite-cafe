@@ -1,0 +1,110 @@
+{% extends 'cafe/admin_base.html' %}
+
+{% block title %}Coupon Management | Bloom &amp; Bite Admin{% endblock %}
+
+{% block admin_content %}
+  <div class="admin_page_header">
+    <div>
+      <h1>Coupon Management</h1>
+      <p>Create and manage percentage or fixed-amount promotional coupons (1 coupon per order).</p>
+    </div>
+  </div>
+
+  <div class="bb_record_card mb-4">
+    <h2 style="font-size:1.25rem;margin-bottom:12px;">Create Coupon</h2>
+    <form id="adminCouponForm" novalidate>
+      <div class="row">
+        <div class="col-md-3 form-group mb-2">
+          <label for="cpCode">Coupon Code</label>
+          <input id="cpCode" type="text" class="form-control" required placeholder="e.g. BLOOM15" style="text-transform:uppercase;">
+        </div>
+        <div class="col-md-3 form-group mb-2">
+          <label for="cpType">Discount Type</label>
+          <select id="cpType" class="form-control">
+            <option value="PERCENT">Percentage (%)</option>
+            <option value="FIXED">Fixed Amount (&#8377;)</option>
+          </select>
+        </div>
+        <div class="col-md-2 form-group mb-2">
+          <label for="cpValue">Value</label>
+          <input id="cpValue" type="number" step="0.01" min="0.01" class="form-control" required placeholder="15">
+        </div>
+        <div class="col-md-2 form-group mb-2">
+          <label for="cpMinOrder">Min Order (&#8377;)</label>
+          <input id="cpMinOrder" type="number" step="0.01" min="0" class="form-control" value="0">
+        </div>
+        <div class="col-md-2 form-group mb-2">
+          <label for="cpMaxDisc">Max Discount (&#8377;)</label>
+          <input id="cpMaxDisc" type="number" step="0.01" min="0.01" class="form-control" placeholder="Optional">
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-md-3 form-group mb-2">
+          <label for="cpScope">Applicable Scope</label>
+          <select id="cpScope" class="form-control">
+            <option value="ALL">All Menu Items</option>
+            <option value="CATEGORY">Selected Categories</option>
+            <option value="ITEM">Selected Items</option>
+          </select>
+        </div>
+        <div class="col-md-3 form-group mb-2">
+          <label for="cpValidFrom">Valid From</label>
+          <input id="cpValidFrom" type="datetime-local" class="form-control" required>
+        </div>
+        <div class="col-md-3 form-group mb-2">
+          <label for="cpValidUntil">Valid Until</label>
+          <input id="cpValidUntil" type="datetime-local" class="form-control" required>
+        </div>
+        <div class="col-md-1 form-group mb-2">
+          <label for="cpTotalLimit">Total Cap</label>
+          <input id="cpTotalLimit" type="number" min="1" class="form-control" placeholder="∞">
+        </div>
+        <div class="col-md-2 form-group mb-2">
+          <label for="cpPerUserLimit">Per Customer</label>
+          <input id="cpPerUserLimit" type="number" min="1" class="form-control" value="1" required>
+        </div>
+      </div>
+
+      <div class="row" id="cpTargetWrap" style="display:none;">
+        <div class="col-md-6 form-group mb-2" id="cpCategoriesWrap" style="display:none;">
+          <label for="cpCategories">Select Categories (Ctrl/Cmd+Click)</label>
+          <select id="cpCategories" class="form-control" multiple size="3"></select>
+        </div>
+        <div class="col-md-6 form-group mb-2" id="cpItemsWrap" style="display:none;">
+          <label for="cpItems">Select Menu Items (Ctrl/Cmd+Click)</label>
+          <select id="cpItems" class="form-control" multiple size="3"></select>
+        </div>
+      </div>
+
+      <div class="row align-items-end">
+        <div class="col-md-9 form-group mb-2 mb-md-0">
+          <label for="cpDesc">Description (optional)</label>
+          <input id="cpDesc" type="text" class="form-control" placeholder="e.g. 15% off coffee orders above ₹250">
+        </div>
+        <div class="col-md-3 form-group mb-0">
+          <button type="submit" class="bb_btn_primary w-100 btn-sm">Create Coupon</button>
+        </div>
+      </div>
+      <div id="adminCouponFeedback" class="booking_feedback" role="status" aria-live="polite"></div>
+    </form>
+  </div>
+
+  <div class="data_table_wrap">
+    <table class="admin_table">
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Discount</th>
+          <th>Scope</th>
+          <th>Min / Max</th>
+          <th>Validity</th>
+          <th>Used</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="adminCouponsTbody"></tbody>
+    </table>
+  </div>
+{% endblock %}

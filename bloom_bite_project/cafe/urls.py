@@ -19,4 +19,6 @@ urlpatterns = [
     path("portal/customers/", views.admin_customers, name="admin_customers"),
     path("portal/feedback/", views.admin_feedback, name="admin_feedback"),
     path("portal/reports/", views.admin_reports, name="admin_reports"),
+    path("portal/markups/", views.admin_markups, name="admin_markups"),
+    path("portal/coupons/", views.admin_coupons, name="admin_coupons"),
 ]

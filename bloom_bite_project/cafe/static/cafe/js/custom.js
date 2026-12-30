@@ -292,6 +292,15 @@
             '      <button type="button" class="bb_close_btn" data-bb-close aria-label="Close checkout">&times;</button>' +
             '    </div>' +
             '    <div id="bbCheckoutSummary" class="bb_record_card"></div>' +
+            '    <div class="bb_record_card" id="bbCheckoutCouponBox">' +
+            '      <label for="coCouponInput" class="font-weight-bold mb-1" style="font-size:13px;">Promo Coupon (Optional · 1 per order)</label>' +
+            '      <div class="d-flex" style="gap:8px;">' +
+            '        <input id="coCouponInput" type="text" class="form-control" placeholder="Enter coupon code" style="text-transform:uppercase;">' +
+            '        <button type="button" class="bb_btn_primary btn-sm" id="coApplyCouponBtn" style="white-space:nowrap;">Apply</button>' +
+            '        <button type="button" class="bb_btn_secondary btn-sm" id="coRemoveCouponBtn" style="display:none;white-space:nowrap;">Remove</button>' +
+            '      </div>' +
+            '      <div id="coCouponFeedback" class="booking_feedback mt-1" role="status" aria-live="polite"></div>' +
+            '    </div>' +
             '    <p class="mb-3 text-muted" style="font-size:13.5px;"><strong>Dine-in &amp; counter pickup only.</strong> Home delivery is not offered.</p>' +
             '    <form id="bbCheckoutForm" novalidate>' +
             '      <div class="form-group">' +
@@ -672,7 +681,7 @@
                         ? '<span class="item_avail">Available</span>'
                         : '<span class="item_avail is-out">Sold out</span>';
                     var disabledAttrs = it.is_available ? "" : ' aria-disabled="true" style="opacity:0.45;"';
-                    var priceNum = Math.round(Number(it.price || 0));
+                    var priceNum = Math.round(Number(it.selling_price || it.price || 0));
                     return '' +
                         '<div class="col-6 menu-item-col ' + esc(it.category_slug) + '">' +
                         '  <div class="box">' +
@@ -1177,6 +1186,14 @@
             loadAdminMenuPortal();
         }
 
+        if ($("#adminMarkupRulesTbody").length) {
+            loadAdminMarkupsPortal();
+        }
+
+        if ($("#adminCouponsTbody").length) {
+            loadAdminCouponsPortal();
+        }
+
         if ($("#adminUsersTbody").length) {
             loadAdminCustomersPortal(1);
         }
@@ -1184,6 +1201,112 @@
         if ($("#adminReportPaymentsTbody").length) {
             loadAdminReportsPortal();
         }
+    }
+
+    function loadAdminMarkupsPortal() {
+        Promise.all([
+            apiRequest("GET", "/api/v1/admin/markups/"),
+            apiRequest("GET", "/api/v1/admin/menu/categories/"),
+            apiRequest("GET", "/api/v1/admin/menu/items/")
+        ]).then(function (res) {
+            var data = res[0] || {};
+            var cats = res[1] || [];
+            var items = res[2] || [];
+            var rules = data.rules || [];
+            var preview = data.item_pricing_preview || [];
+
+            if ($("#mkCategory").length) {
+                $("#mkCategory").html(cats.map(function (c) {
+                    return '<option value="' + c.id + '">' + esc(c.name) + '</option>';
+                }).join(""));
+            }
+            if ($("#mkItem").length) {
+                $("#mkItem").html(items.map(function (it) {
+                    return '<option value="' + it.id + '">' + esc(it.name) + ' (' + formatINR(it.price) + ')</option>';
+                }).join(""));
+            }
+
+            $("#adminMarkupRulesTbody").html(
+                rules.length ? rules.map(function (r) {
+                    var targetTxt = r.scope === "GLOBAL" ? "All Items" : (r.scope === "CATEGORY" ? r.category_name : r.menu_item_name);
+                    var badge = r.is_active ? '<span class="status_badge is-confirmed">Active</span>' : '<span class="status_badge is-cancelled">Inactive</span>';
+                    var toggleLabel = r.is_active ? "Deactivate" : "Activate";
+                    return '<tr>' +
+                        '<td><strong>' + esc(r.name) + '</strong></td>' +
+                        '<td>' + esc(r.scope) + '</td>' +
+                        '<td>' + esc(targetTxt || "-") + '</td>' +
+                        '<td>+' + esc(r.percentage) + '%</td>' +
+                        '<td>' + badge + '</td>' +
+                        '<td>' +
+                        '  <button type="button" class="admin_action_btn" data-toggle-mk-id="' + r.id + '" data-mk-active="' + (!r.is_active) + '">' + toggleLabel + '</button> ' +
+                        '  <button type="button" class="admin_action_btn" data-delete-mk-id="' + r.id + '">Delete</button>' +
+                        '</td>' +
+                        '</tr>';
+                }).join("") : '<tr><td colspan="6" class="text-muted text-center py-3">No markup rules configured yet.</td></tr>'
+            );
+
+            $("#adminMarkupPreviewTbody").html(
+                preview.length ? preview.map(function (p) {
+                    var scopeTxt = p.markup_scope === "NONE" ? "None" : (p.markup_scope + " (+" + p.markup_percentage + "%)");
+                    return '<tr>' +
+                        '<td>' + esc(p.item_code) + '</td>' +
+                        '<td><strong>' + esc(p.name) + '</strong></td>' +
+                        '<td>' + esc(p.category_name) + '</td>' +
+                        '<td>' + formatINR(p.base_price) + '</td>' +
+                        '<td>' + esc(scopeTxt) + '</td>' +
+                        '<td>' + formatINR(p.markup_amount) + '</td>' +
+                        '<td><strong>' + formatINR(p.selling_price) + '</strong></td>' +
+                        '</tr>';
+                }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No menu items found.</td></tr>'
+            );
+        }).catch(function () {});
+    }
+
+    function loadAdminCouponsPortal() {
+        Promise.all([
+            apiRequest("GET", "/api/v1/admin/coupons/"),
+            apiRequest("GET", "/api/v1/admin/menu/categories/"),
+            apiRequest("GET", "/api/v1/admin/menu/items/")
+        ]).then(function (res) {
+            var coupons = res[0] || [];
+            var cats = res[1] || [];
+            var items = res[2] || [];
+
+            if ($("#cpCategories").length) {
+                $("#cpCategories").html(cats.map(function (c) {
+                    return '<option value="' + c.id + '">' + esc(c.name) + '</option>';
+                }).join(""));
+            }
+            if ($("#cpItems").length) {
+                $("#cpItems").html(items.map(function (it) {
+                    return '<option value="' + it.id + '">' + esc(it.name) + '</option>';
+                }).join(""));
+            }
+
+            $("#adminCouponsTbody").html(
+                coupons.length ? coupons.map(function (cp) {
+                    var discTxt = cp.discount_type === "PERCENT" ? (cp.discount_value + "%") : formatINR(cp.discount_value);
+                    var minMax = "Min " + formatINR(cp.min_order_amount) + (cp.max_discount_amount ? " / Max " + formatINR(cp.max_discount_amount) : "");
+                    var validity = (cp.valid_from || "").slice(0, 10) + " → " + (cp.valid_until || "").slice(0, 10);
+                    var used = cp.redemptions_count + (cp.total_usage_limit ? " / " + cp.total_usage_limit : "");
+                    var badge = cp.is_active ? '<span class="status_badge is-confirmed">Active</span>' : '<span class="status_badge is-cancelled">Inactive</span>';
+                    var toggleLabel = cp.is_active ? "Deactivate" : "Activate";
+                    return '<tr>' +
+                        '<td><strong>' + esc(cp.code) + '</strong></td>' +
+                        '<td>' + esc(discTxt) + '</td>' +
+                        '<td>' + esc(cp.scope) + '</td>' +
+                        '<td>' + esc(minMax) + '</td>' +
+                        '<td>' + esc(validity) + '</td>' +
+                        '<td>' + esc(used) + '</td>' +
+                        '<td>' + badge + '</td>' +
+                        '<td>' +
+                        '  <button type="button" class="admin_action_btn" data-toggle-cp-id="' + cp.id + '" data-cp-active="' + (!cp.is_active) + '">' + toggleLabel + '</button> ' +
+                        '  <button type="button" class="admin_action_btn" data-delete-cp-id="' + cp.id + '">Delete</button>' +
+                        '</td>' +
+                        '</tr>';
+                }).join("") : '<tr><td colspan="8" class="text-muted text-center py-3">No coupons configured yet.</td></tr>'
+            );
+        }).catch(function () {});
     }
 
     function loadAdminOrdersPortal() {
@@ -1506,23 +1629,78 @@
         });
 
         // Open Checkout & Payment modal directly
-        function openCheckoutModal() {
+        var appliedCouponCode = "";
+        var appliedCouponDiscount = "0.00";
+
+        function refreshCheckoutSummary() {
             var items = (currentCart && currentCart.items) || [];
-            if (!items.length) { return; }
-            var total = currentCart.subtotal_amount || "0.00";
-            $("#coName").val(currentUser ? currentUser.full_name : "");
-            $("#coPhone").val(currentUser ? (currentUser.phone_no || "") : "");
-            $("#bbCheckoutFeedback").removeClass("is-success is-error").text("");
+            var subtotal = Number(currentCart.subtotal_amount || 0);
+            var discount = Number(appliedCouponDiscount || 0);
+            var finalTotal = Math.max(0, subtotal - discount);
+            var discLine = appliedCouponCode
+                ? "<br><span style='color:#2c4c1e;'>Coupon (" + esc(appliedCouponCode) + "): -" + formatINR(discount) + "</span>"
+                : "";
             $("#bbCheckoutSummary").html(
                 "<strong>Order Summary:</strong> " +
                 items.map(function (i) { return esc(i.quantity + "x " + i.name); }).join(", ") +
-                "<br><strong>Total Payable: " + formatINR(total) + "</strong>"
+                "<br>Subtotal: " + formatINR(subtotal) +
+                discLine +
+                "<br><strong>Total Payable: " + formatINR(finalTotal) + "</strong>"
             );
-            $("#coCashAmount").text(formatINR(total));
-            $("#bbPaySubmitBtn").text("Place Order & Pay " + formatINR(total));
+            $("#coCashAmount").text(formatINR(finalTotal));
+        }
+
+        function openCheckoutModal() {
+            var items = (currentCart && currentCart.items) || [];
+            if (!items.length) { return; }
+            appliedCouponCode = "";
+            appliedCouponDiscount = "0.00";
+            $("#coCouponInput").val("");
+            $("#coRemoveCouponBtn").hide();
+            $("#coCouponFeedback").removeClass("is-success is-error").text("");
+            $("#coName").val(currentUser ? currentUser.full_name : "");
+            $("#coPhone").val(currentUser ? (currentUser.phone_no || "") : "");
+            $("#bbCheckoutFeedback").removeClass("is-success is-error").text("");
+            refreshCheckoutSummary();
             $("#coMethod").trigger("change");
             openOverlay("#bbCheckoutOverlay");
         }
+
+        $(document).on("click", "#coApplyCouponBtn", function () {
+            var code = $.trim($("#coCouponInput").val()).toUpperCase();
+            var $cfb = $("#coCouponFeedback");
+            if (!code) {
+                $cfb.removeClass("is-success").addClass("is-error").text("Enter a coupon code.");
+                return;
+            }
+            apiRequest("POST", "/api/v1/coupons/apply/", { coupon_code: code })
+                .then(function (res) {
+                    appliedCouponCode = res.coupon_code;
+                    appliedCouponDiscount = res.discount_amount;
+                    $("#coCouponInput").val(appliedCouponCode);
+                    $("#coRemoveCouponBtn").show();
+                    $cfb.removeClass("is-error").addClass("is-success").text(
+                        "Coupon " + appliedCouponCode + " applied (-" + formatINR(appliedCouponDiscount) + ")."
+                    );
+                    refreshCheckoutSummary();
+                })
+                .catch(function (err) {
+                    appliedCouponCode = "";
+                    appliedCouponDiscount = "0.00";
+                    $("#coRemoveCouponBtn").hide();
+                    $cfb.removeClass("is-success").addClass("is-error").text(err.message);
+                    refreshCheckoutSummary();
+                });
+        });
+
+        $(document).on("click", "#coRemoveCouponBtn", function () {
+            appliedCouponCode = "";
+            appliedCouponDiscount = "0.00";
+            $("#coCouponInput").val("");
+            $(this).hide();
+            $("#coCouponFeedback").removeClass("is-success is-error").text("Coupon removed.");
+            refreshCheckoutSummary();
+        });
 
         // Proceed to Checkout modal
         $(document).on("click", "#bbOpenCheckoutBtn", openCheckoutModal);
@@ -1736,7 +1914,8 @@
                 service_type: isCounter ? "COUNTER_PICKUP" : "DINE_IN",
                 table_id: isCounter ? null : Number(tableVal),
                 payment_method: apiMethod,
-                masked_details: paymentDetail
+                masked_details: paymentDetail,
+                coupon_code: appliedCouponCode || ""
             };
 
             $submitBtn.prop("disabled", true).text(apiMethod === "CASH" ? "Placing Order..." : "Opening Razorpay...");
@@ -2207,6 +2386,103 @@
 
         $(document).on("click", "#admExportCsvBtn", function () {
             window.location.href = "/api/v1/admin/reports/export/?" + buildReportQueryString();
+        });
+
+        $(document).on("change", "#mkScope", function () {
+            var s = $(this).val();
+            $("#mkCategoryWrap").toggle(s === "CATEGORY");
+            $("#mkItemWrap").toggle(s === "ITEM");
+        });
+
+        $(document).on("submit", "#adminMarkupForm", function (e) {
+            e.preventDefault();
+            var $fb = $("#adminMarkupFeedback");
+            var scope = $("#mkScope").val();
+            var payload = {
+                name: $.trim($("#mkName").val()),
+                scope: scope,
+                category: scope === "CATEGORY" ? Number($("#mkCategory").val()) : null,
+                menu_item: scope === "ITEM" ? Number($("#mkItem").val()) : null,
+                percentage: $("#mkPercent").val(),
+                is_active: true
+            };
+            var formEl = this;
+            apiRequest("POST", "/api/v1/admin/markups/", payload)
+                .then(function (r) {
+                    formEl.reset();
+                    $("#mkScope").trigger("change");
+                    $fb.removeClass("is-error").addClass("is-success").text("Added markup rule " + r.name + ".");
+                    loadAdminMarkupsPortal();
+                })
+                .catch(function (err) { $fb.removeClass("is-success").addClass("is-error").text(err.message); });
+        });
+
+        $(document).on("click", "[data-toggle-mk-id]", function () {
+            var id = $(this).attr("data-toggle-mk-id");
+            var nextActive = $(this).attr("data-mk-active") === "true";
+            apiRequest("PATCH", "/api/v1/admin/markups/" + id + "/", { is_active: nextActive })
+                .then(function () { loadAdminMarkupsPortal(); showToast("Markup rule updated."); })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        $(document).on("click", "[data-delete-mk-id]", function () {
+            var id = $(this).attr("data-delete-mk-id");
+            apiRequest("DELETE", "/api/v1/admin/markups/" + id + "/")
+                .then(function () { loadAdminMarkupsPortal(); showToast("Markup rule deleted."); })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        $(document).on("change", "#cpScope", function () {
+            var s = $(this).val();
+            $("#cpTargetWrap").toggle(s !== "ALL");
+            $("#cpCategoriesWrap").toggle(s === "CATEGORY");
+            $("#cpItemsWrap").toggle(s === "ITEM");
+        });
+
+        $(document).on("submit", "#adminCouponForm", function (e) {
+            e.preventDefault();
+            var $fb = $("#adminCouponFeedback");
+            var scope = $("#cpScope").val();
+            var payload = {
+                code: $.trim($("#cpCode").val()).toUpperCase(),
+                description: $.trim($("#cpDesc").val()),
+                discount_type: $("#cpType").val(),
+                discount_value: $("#cpValue").val(),
+                min_order_amount: $("#cpMinOrder").val() || "0",
+                max_discount_amount: $("#cpMaxDisc").val() || null,
+                scope: scope,
+                category_ids: scope === "CATEGORY" ? ($("#cpCategories").val() || []).map(Number) : [],
+                item_ids: scope === "ITEM" ? ($("#cpItems").val() || []).map(Number) : [],
+                valid_from: $("#cpValidFrom").val(),
+                valid_until: $("#cpValidUntil").val(),
+                total_usage_limit: $("#cpTotalLimit").val() ? Number($("#cpTotalLimit").val()) : null,
+                per_customer_limit: Number($("#cpPerUserLimit").val() || 1),
+                is_active: true
+            };
+            var formEl = this;
+            apiRequest("POST", "/api/v1/admin/coupons/", payload)
+                .then(function (cp) {
+                    formEl.reset();
+                    $("#cpScope").trigger("change");
+                    $fb.removeClass("is-error").addClass("is-success").text("Created coupon " + cp.code + ".");
+                    loadAdminCouponsPortal();
+                })
+                .catch(function (err) { $fb.removeClass("is-success").addClass("is-error").text(err.message); });
+        });
+
+        $(document).on("click", "[data-toggle-cp-id]", function () {
+            var id = $(this).attr("data-toggle-cp-id");
+            var nextActive = $(this).attr("data-cp-active") === "true";
+            apiRequest("PATCH", "/api/v1/admin/coupons/" + id + "/", { is_active: nextActive })
+                .then(function () { loadAdminCouponsPortal(); showToast("Coupon updated."); })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        $(document).on("click", "[data-delete-cp-id]", function () {
+            var id = $(this).attr("data-delete-cp-id");
+            apiRequest("DELETE", "/api/v1/admin/coupons/" + id + "/")
+                .then(function () { loadAdminCouponsPortal(); showToast("Coupon deleted."); })
+                .catch(function (err) { showToast(err.message); });
         });
 
         // Responsive Admin Sidebar Drawer

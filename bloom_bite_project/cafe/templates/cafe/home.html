@@ -23,7 +23,7 @@
 
   <div class="hero_area">
     <div class="bg-box">
-      <img src="{% static 'cafe/images/hero-coffee.jpg' %}" alt="Freshly poured latte and roasted coffee beans" loading="eager" fetchpriority="high">
+      <img src="{% static 'cafe/images/hero-coffee.jpg' %}" alt="Freshly poured latte and roasted coffee beans" loading="eager" fetchpriority="high" decoding="async">
     </div>
 
     <section class="slider_section">
@@ -201,7 +201,11 @@
         <div id="menuStateBox" class="text-center py-3 text-muted" role="status" aria-live="polite">Loading menu...</div>
 
         <div class="filters-content">
-          <div class="row grid" id="dynamicMenuGrid" data-featured="true"></div>
+          <div class="row grid" id="dynamicMenuGrid" data-featured="true" style="min-height:720px;">
+            <div class="col-sm-6 col-lg-4 bb_skeleton_col" aria-hidden="true"><div class="bb_skeleton_card"><div class="bb_skeleton_img"></div><div class="bb_skeleton_body"><div class="bb_skeleton_line w-75"></div><div class="bb_skeleton_line w-100"></div><div class="bb_skeleton_line w-50"></div></div></div></div>
+            <div class="col-sm-6 col-lg-4 bb_skeleton_col" aria-hidden="true"><div class="bb_skeleton_card"><div class="bb_skeleton_img"></div><div class="bb_skeleton_body"><div class="bb_skeleton_line w-75"></div><div class="bb_skeleton_line w-100"></div><div class="bb_skeleton_line w-50"></div></div></div></div>
+            <div class="col-sm-6 col-lg-4 bb_skeleton_col" aria-hidden="true"><div class="bb_skeleton_card"><div class="bb_skeleton_img"></div><div class="bb_skeleton_body"><div class="bb_skeleton_line w-75"></div><div class="bb_skeleton_line w-100"></div><div class="bb_skeleton_line w-50"></div></div></div></div>
+          </div>
         </div>
 
         <div class="btn-box">

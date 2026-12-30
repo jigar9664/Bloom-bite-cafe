@@ -2724,10 +2724,185 @@ body.admin_login_body {
   color: var(--accent-gold-hover);
 }
 
+/* =========================================================
+   Phase 13B — GPU-Composited Motion, Skeletons & Polish
+   ========================================================= */
+:root {
+  --bb-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --bb-dur-fast: 180ms;
+  --bb-dur-med: 340ms;
+}
+
+@keyframes bbHeroEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.hero_area .slider_section .carousel-item.active .detail-box {
+  animation: bbHeroEnter 520ms var(--bb-ease) both;
+}
+
+.hero_area .bg-box img {
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+/* GPU-only Scroll Reveal */
+.bb_reveal {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+  transition: opacity var(--bb-dur-med) var(--bb-ease), transform var(--bb-dur-med) var(--bb-ease);
+}
+
+.bb_reveal.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Menu Card & Button Micro-interactions */
+.food_section .box {
+  transition: transform var(--bb-dur-fast) var(--bb-ease), box-shadow var(--bb-dur-fast) var(--bb-ease);
+}
+
+.food_section .box:hover {
+  transform: translate3d(0, -4px, 0);
+}
+
+.food_section .box .img-box {
+  aspect-ratio: 4 / 3;
+}
+
+.menu_buy_btn,
+.menu_demo_btn,
+.bb_btn_primary,
+.bb_btn_secondary,
+.bb_report_tab {
+  transition: transform 140ms var(--bb-ease), background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.menu_buy_btn:active,
+.menu_demo_btn:active,
+.bb_btn_primary:active,
+.bb_btn_secondary:active,
+.bb_report_tab:active {
+  transform: scale(0.97);
+}
+
+/* Animated Modals & Toasts (GPU transform + opacity) */
+.bb_overlay {
+  transition: opacity 220ms var(--bb-ease);
+}
+
+.bb_overlay .bb_modal {
+  transform: translate3d(0, 14px, 0) scale(0.98);
+  transition: transform 240ms var(--bb-ease), opacity 220ms var(--bb-ease);
+}
+
+.bb_overlay.is-open .bb_modal {
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@keyframes bbToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.bb_toast {
+  animation: bbToastIn 240ms var(--bb-ease) both;
+}
+
+/* Dashboard KPI Card & Chart Bar Animations */
+.admin_stat_card {
+  transition: transform var(--bb-dur-fast) var(--bb-ease), border-color var(--bb-dur-fast) var(--bb-ease);
+}
+
+.admin_stat_card:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+@keyframes bbBarGrow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.bb_chart_bar {
+  transform-origin: bottom center;
+  animation: bbBarGrow 420ms var(--bb-ease) both;
+}
+
+/* Loading Skeleton Cards (prevents CLS) */
+.bb_skeleton_col {
+  margin-bottom: 24px;
+}
+
+.bb_skeleton_card {
+  border-radius: 15px;
+  overflow: hidden;
+  background: #222831;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.bb_skeleton_img {
+  height: 215px;
+  background: #2c333e;
+  position: relative;
+  overflow: hidden;
+}
+
+.bb_skeleton_body {
+  padding: 22px;
+}
+
+.bb_skeleton_line {
+  height: 14px;
+  border-radius: 6px;
+  background: #2f3744;
+  margin-bottom: 12px;
+  position: relative;
+  overflow: hidden;
+}
+
+.bb_skeleton_img::after,
+.bb_skeleton_line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(90deg, transparent, rgba(212, 154, 58, 0.14), transparent);
+  animation: bbShimmer 1.3s infinite;
+}
+
+@keyframes bbShimmer {
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .bb_reveal {
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   *,

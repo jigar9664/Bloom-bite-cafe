@@ -1025,14 +1025,14 @@
     function loadAdminDashboardPortal() {
         return apiRequest("GET", "/api/v1/admin/dashboard/")
             .then(function (d) {
-                $("#statTodayRevenue").text(formatINR(d.today_revenue));
+                animateStatCounter($("#statTodayRevenue"), d.today_revenue, "₹");
                 $("#statTotalRevenue").text(formatINR(d.total_revenue));
                 $("#statRefundedTotal").text(formatINR(d.refunded_total));
                 $("#statPendingPayments").text(d.pending_payments_count + " (" + formatINR(d.pending_payments_amount) + ")");
-                $("#statTotalOrders").text(d.total_orders);
+                animateStatCounter($("#statTotalOrders"), d.total_orders, "");
                 $("#statPendingOrders").text(d.pending_orders);
                 $("#statUpcomingBookings").text(d.upcoming_bookings);
-                $("#statTotalCustomers").text(d.total_customers);
+                animateStatCounter($("#statTotalCustomers"), d.total_customers, "");
                 $("#statAvgRating").text(Number(d.average_rating || 0).toFixed(1) + " / 5");
                 $("#statCouponDiscounts").text(formatINR(d.total_coupon_discounts || 0));
                 $("#statMarkupAmount").text(formatINR(d.total_markup_amount || 0));
@@ -2254,7 +2254,11 @@
             applyMenuFilter();
         });
 
-        $("#menuSearchInput").on("input", applyMenuFilter);
+        var searchDebounceTimer = null;
+        $("#menuSearchInput").on("input", function () {
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = setTimeout(applyMenuFilter, 150);
+        });
 
         function findPackageByName(name) {
             for (var i = 0; i < eventPackages.length; i++) {
@@ -2935,7 +2939,88 @@
                 }
             });
         }
+        // Phase 13B: Scroll reveal & subtle GPU hero parallax (pauses when off-screen, respects reduced motion)
+        initMotionAndPerf();
     });
+
+    function prefersReducedMotion() {
+        return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+
+    function animateStatCounter($el, targetVal, prefix) {
+        if (!$el.length) {
+            return;
+        }
+        var num = Number(targetVal || 0);
+        var formatted = (prefix || "") + (prefix === "₹" ? Math.round(num).toLocaleString("en-IN") : String(Math.round(num)));
+        if (prefersReducedMotion() || !window.requestAnimationFrame || num <= 0) {
+            $el.text(formatted);
+            return;
+        }
+        var duration = 420;
+        var startTs = null;
+        function tick(ts) {
+            if (!startTs) { startTs = ts; }
+            var progress = Math.min(1, (ts - startTs) / duration);
+            var eased = 1 - Math.pow(1 - progress, 3);
+            var cur = Math.round(num * eased);
+            $el.text((prefix || "") + (prefix === "₹" ? cur.toLocaleString("en-IN") : String(cur)));
+            if (progress < 1) {
+                window.requestAnimationFrame(tick);
+            } else {
+                $el.text(formatted);
+            }
+        }
+        window.requestAnimationFrame(tick);
+    }
+
+    function initMotionAndPerf() {
+        var revealTargets = document.querySelectorAll(
+            ".heading_container, .offer_section .box, .about_section .detail-box, .bb_record_card"
+        );
+        if (revealTargets.length) {
+            if (prefersReducedMotion() || !("IntersectionObserver" in window)) {
+                revealTargets.forEach(function (el) { el.classList.add("is-visible"); });
+            } else {
+                var io = new IntersectionObserver(function (entries, observer) {
+                    entries.forEach(function (entry) {
+                        if (entry.isIntersecting) {
+                            entry.target.classList.add("is-visible");
+                            observer.unobserve(entry.target);
+                        }
+                    });
+                }, { threshold: 0.12, rootMargin: "0px 0px -24px 0px" });
+                revealTargets.forEach(function (el) {
+                    el.classList.add("bb_reveal");
+                    io.observe(el);
+                });
+            }
+        }
+
+        // Subtle GPU hero parallax (desktop >= 768px only, paused when hero leaves viewport)
+        var heroImg = document.querySelector(".hero_area .bg-box img");
+        var heroArea = document.querySelector(".hero_area");
+        if (heroImg && heroArea && !prefersReducedMotion() && window.innerWidth >= 768 && "IntersectionObserver" in window) {
+            var heroVisible = true;
+            var rafPending = false;
+            var heroIo = new IntersectionObserver(function (entries) {
+                heroVisible = entries[0] ? entries[0].isIntersecting : false;
+            }, { threshold: 0 });
+            heroIo.observe(heroArea);
+
+            window.addEventListener("scroll", function () {
+                if (!heroVisible || rafPending) {
+                    return;
+                }
+                rafPending = true;
+                window.requestAnimationFrame(function () {
+                    var y = Math.min(48, Math.max(0, window.scrollY * 0.14));
+                    heroImg.style.transform = "translate3d(0, " + y.toFixed(1) + "px, 0)";
+                    rafPending = false;
+                });
+            }, { passive: true });
+        }
+    }
 
     // Expose Google Map callback centered on Khokhra, Maninagar, Ahmedabad (from PDF)
     window.myMap = function () {

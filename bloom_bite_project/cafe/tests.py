@@ -2980,3 +2980,22 @@ class Phase13DashboardAndReportsTests(TransactionTestCase):
             self.assertNotIn("9711111111", csv_text)
             if exp_type in ("customers", "feedback"):
                 self.assertIn("'", csv_text)  # '=EVIL or '=SUM neutralized with leading apostrophe
+
+
+class Phase13BUIMotionAndPerfTests(TestCase):
+    """Phase 13B UI skeletons, GPU motion tokens, and reduced-motion regression tests."""
+
+    def test_skeleton_markup_and_reduced_motion_css_present(self):
+        home_resp = self.client.get(reverse("cafe:home"))
+        menu_resp = self.client.get(reverse("cafe:menu"))
+        self.assertEqual(home_resp.status_code, 200)
+        self.assertEqual(menu_resp.status_code, 200)
+        self.assertContains(home_resp, "bb_skeleton_card")
+        self.assertContains(home_resp, 'fetchpriority="high"')
+        self.assertContains(menu_resp, "bb_skeleton_card")
+
+        css_path = settings.BASE_DIR / "cafe" / "static" / "cafe" / "css" / "style.css"
+        css_text = css_path.read_text(encoding="utf-8")
+        self.assertIn("prefers-reduced-motion: reduce", css_text)
+        self.assertIn(".bb_reveal", css_text)
+        self.assertIn("bbBarGrow", css_text)

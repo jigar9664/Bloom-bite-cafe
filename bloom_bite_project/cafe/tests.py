@@ -1876,3 +1876,178 @@ class Phase9BookingManagementTests(TransactionTestCase):
             results = list(pool.map(book_for_user, [self.user_a, self.user_b]))
 
         self.assertEqual(sorted(results), [201, 409])
+
+
+class Phase10FeedbackAndNotificationTests(TransactionTestCase):
+    """Phase 10 feedback submission, moderation, PII protection, and notification tests."""
+
+    def setUp(self):
+        UserModel = get_user_model()
+        self.user_a = UserModel.objects.create_user(username="p10_a", email="p10a@example.com", password="Password123!")
+        self.cust_a = Customer.objects.create(
+            user=self.user_a, customer_code="P10-CUST-A", full_name="Aarav Patel", phone_no="9411111111"
+        )
+        self.user_b = UserModel.objects.create_user(username="p10_b", email="p10b@example.com", password="Password123!")
+        self.cust_b = Customer.objects.create(
+            user=self.user_b, customer_code="P10-CUST-B", full_name="Meera Shah", phone_no="9422222222"
+        )
+        self.admin_user = UserModel.objects.create_user(
+            username="p10_adm", email="p10adm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=self.admin_user, employee_code="EMP-P10-1", role_title="Manager", phone_no="9499999999", is_active=True
+        )
+
+        self.ord_prep = Order.objects.create(
+            order_number="ORD-P10-PREP",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.PREPARING,
+            subtotal_amount=Decimal("180.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("180.00"),
+        )
+        self.ord_done = Order.objects.create(
+            order_number="ORD-P10-DONE",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.COMPLETED,
+            subtotal_amount=Decimal("240.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("240.00"),
+        )
+
+        self.client_a = Client(enforce_csrf_checks=True)
+        self.client_b = Client(enforce_csrf_checks=True)
+        self.adm_client = Client(enforce_csrf_checks=True)
+        self.client_a.force_login(self.user_a)
+        self.client_b.force_login(self.user_b)
+        self.adm_client.force_login(self.admin_user)
+
+    def _csrf(self, client):
+        client.get(reverse("api_v1:auth_csrf"))
+        return client.cookies["csrftoken"].value
+
+    def test_feedback_ownership_validation_moderation_and_public_pii_protection(self):
+        csrf_a = self._csrf(self.client_a)
+        csrf_b = self._csrf(self.client_b)
+        csrf_adm = self._csrf(self.adm_client)
+
+        # Eligible orders only include COMPLETED unreviewed orders
+        elig = self.client_a.get(reverse("api_v1:feedback_eligible_orders"))
+        self.assertEqual(elig.status_code, 200)
+        self.assertEqual([o["id"] for o in elig.json()], [self.ord_done.id])
+
+        # Cannot review PREPARING order (400) or invalid rating (400)
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:feedback"),
+                data={"order_id": self.ord_prep.id, "rating": 5, "review": "Too early"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:feedback"),
+                data={"order_id": self.ord_done.id, "rating": 6, "review": "Invalid stars"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            400,
+        )
+
+        # Customer B cannot review Customer A's order (404)
+        self.assertEqual(
+            self.client_b.post(
+                reverse("api_v1:feedback"),
+                data={"order_id": self.ord_done.id, "rating": 5, "review": "Not mine"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_b,
+            ).status_code,
+            404,
+        )
+
+        # Customer A submits valid feedback (201), duplicate blocked (409)
+        ok_fb = self.client_a.post(
+            reverse("api_v1:feedback"),
+            data={"order_id": self.ord_done.id, "rating": 5, "review": "Silky cappuccino and warm brownie!"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(ok_fb.status_code, 201)
+        fb_id = ok_fb.json()["id"]
+
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:feedback"),
+                data={"order_id": self.ord_done.id, "rating": 4, "review": "Second attempt"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            409,
+        )
+
+        # Public feedback masks PII and shows "Aarav P."
+        pub_resp = self.client_b.get(reverse("api_v1:feedback_public"))
+        self.assertEqual(pub_resp.status_code, 200)
+        self.assertEqual(len(pub_resp.json()), 1)
+        self.assertEqual(pub_resp.json()[0]["author_display_name"], "Aarav P.")
+        self.assertNotIn("p10a@example.com", str(pub_resp.json()))
+        self.assertNotIn("9411111111", str(pub_resp.json()))
+
+        # Customer cannot access admin feedback endpoints (403)
+        self.assertEqual(self.client_b.get(reverse("api_v1:admin_feedback")).status_code, 403)
+
+        # Admin filters and hides feedback -> hidden from public endpoint
+        adm_list = self.adm_client.get(reverse("api_v1:admin_feedback") + "?search=brownie&rating=5&published=true")
+        self.assertEqual(adm_list.status_code, 200)
+        self.assertEqual(len(adm_list.json()["results"]), 1)
+
+        hide_resp = self.adm_client.patch(
+            reverse("api_v1:admin_feedback_detail", args=[fb_id]),
+            data={"is_published": False},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(hide_resp.status_code, 200)
+        self.assertEqual(len(self.client_b.get(reverse("api_v1:feedback_public")).json()), 0)
+
+    def test_notifications_unread_count_ownership_and_mark_read(self):
+        n1 = Notification.objects.create(
+            recipient=self.user_a,
+            notification_type=Notification.Type.ORDER_STATUS,
+            title="Order ready",
+            message="Collect from counter",
+        )
+        n2 = Notification.objects.create(
+            recipient=self.user_a,
+            notification_type=Notification.Type.PAYMENT,
+            title="Payment verified",
+            message="Paid via Razorpay",
+        )
+        csrf_a = self._csrf(self.client_a)
+        csrf_b = self._csrf(self.client_b)
+
+        list_resp = self.client_a.get(reverse("api_v1:notifications"))
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.json()["unread_count"], 2)
+
+        # Customer B cannot mark Customer A's notification read (404)
+        self.assertEqual(
+            self.client_b.post(reverse("api_v1:notification_read", args=[n1.id]), HTTP_X_CSRFTOKEN=csrf_b).status_code,
+            404,
+        )
+
+        # Mark single notification read -> unread_count becomes 1
+        r1 = self.client_a.post(reverse("api_v1:notification_read", args=[n1.id]), HTTP_X_CSRFTOKEN=csrf_a)
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["unread_count"], 1)
+
+        # Mark all read -> unread_count becomes 0
+        r_all = self.client_a.post(reverse("api_v1:notifications_read_all"), HTTP_X_CSRFTOKEN=csrf_a)
+        self.assertEqual(r_all.status_code, 200)
+        self.assertEqual(r_all.json()["unread_count"], 0)
+        n2.refresh_from_db()
+        self.assertTrue(n2.is_read)

@@ -995,20 +995,177 @@
             .catch(function () {});
     }
 
+    var admCustPage = 1;
+
+    function loadAdminDashboardPortal() {
+        return apiRequest("GET", "/api/v1/admin/dashboard/")
+            .then(function (d) {
+                $("#statTodayRevenue").text(formatINR(d.today_revenue));
+                $("#statTotalRevenue").text(formatINR(d.total_revenue));
+                $("#statRefundedTotal").text(formatINR(d.refunded_total));
+                $("#statPendingPayments").text(d.pending_payments_count + " (" + formatINR(d.pending_payments_amount) + ")");
+                $("#statTotalOrders").text(d.total_orders);
+                $("#statPendingOrders").text(d.pending_orders);
+                $("#statUpcomingBookings").text(d.upcoming_bookings);
+                $("#statTotalCustomers").text(d.total_customers);
+                $("#statAvgRating").text(Number(d.average_rating || 0).toFixed(1) + " / 5");
+
+                if ($("#adminRecentOrdersTbody").length) {
+                    var rOrders = d.recent_orders || [];
+                    $("#adminRecentOrdersTbody").html(
+                        rOrders.length ? rOrders.map(function (ord) {
+                            return '' +
+                                '<tr>' +
+                                '  <td><strong>' + esc(ord.order_number) + '</strong></td>' +
+                                '  <td>' + esc(ord.customer_name) + '</td>' +
+                                '  <td>' + formatINR(ord.total_amount) + '</td>' +
+                                '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No orders yet.</td></tr>'
+                    );
+                }
+
+                if ($("#adminRecentBookingsTbody").length) {
+                    var rBookings = d.recent_bookings || [];
+                    $("#adminRecentBookingsTbody").html(
+                        rBookings.length ? rBookings.map(function (b) {
+                            return '' +
+                                '<tr>' +
+                                '  <td><strong>' + esc(b.code) + '</strong></td>' +
+                                '  <td>' + esc(b.customer_name) + '</td>' +
+                                '  <td>' + esc(b.kind) + '</td>' +
+                                '  <td><span class="status_badge ' + statusClass(b.status) + '">' + esc(b.status) + '</span></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No bookings yet.</td></tr>'
+                    );
+                }
+            })
+            .catch(function () {});
+    }
+
+    function loadAdminCustomersPortal(page) {
+        admCustPage = page || 1;
+        var params = ["page=" + admCustPage, "page_size=10"];
+        var search = $.trim($("#admCustSearch").val() || "");
+        var statusVal = $("#admCustStatus").val() || "";
+        if (search) { params.push("search=" + encodeURIComponent(search)); }
+        if (statusVal) { params.push("status=" + encodeURIComponent(statusVal)); }
+
+        return apiRequest("GET", "/api/v1/admin/customers/?" + params.join("&"))
+            .then(function (data) {
+                var list = (data && data.results) || [];
+                $("#adminUsersTbody").html(
+                    list.length ? list.map(function (c) {
+                        return '' +
+                            '<tr>' +
+                            '  <td><strong>' + esc(c.customer_code) + '</strong></td>' +
+                            '  <td>' + esc(c.full_name) + '</td>' +
+                            '  <td>' + esc(c.email) + '</td>' +
+                            '  <td>' + esc(c.phone_no) + '</td>' +
+                            '  <td>' + esc(c.orders_count) + '</td>' +
+                            '  <td>' + formatINR(c.paid_spend) + '</td>' +
+                            '  <td>' + esc(c.bookings_count) + '</td>' +
+                            '</tr>';
+                    }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No matching customers found.</td></tr>'
+                );
+                $("#admCustPageInfo").text("Page " + (data.page || 1) + " of " + (data.total_pages || 1) + " (" + (data.count || 0) + " customers)");
+                $("#admCustPrevBtn").prop("disabled", !data.has_previous);
+                $("#admCustNextBtn").prop("disabled", !data.has_next);
+            })
+            .catch(function () {
+                $("#adminUsersTbody").html('<tr><td colspan="7" class="text-muted text-center py-3">Unable to load customers.</td></tr>');
+            });
+    }
+
+    function buildReportQueryString() {
+        var period = $("#admRepPeriod").val() || "monthly";
+        var qs = "period=" + encodeURIComponent(period);
+        if (period === "custom") {
+            var s = $("#admRepStart").val();
+            var e = $("#admRepEnd").val();
+            if (s) { qs += "&start_date=" + encodeURIComponent(s); }
+            if (e) { qs += "&end_date=" + encodeURIComponent(e); }
+        }
+        return qs;
+    }
+
+    function loadAdminReportsPortal() {
+        return apiRequest("GET", "/api/v1/admin/reports/?" + buildReportQueryString())
+            .then(function (rep) {
+                var s = rep.summary || {};
+                $("#repCollectedRevenue").text(formatINR(s.collected_revenue));
+                $("#repTotalOrders").text(s.total_orders || 0);
+                $("#repPendingAmount").text(formatINR(s.pending_payments_amount));
+                $("#repRefundedAmount").text(formatINR(s.refunded_amount));
+                $("#repRangeLabel").text((rep.start_date || "") + " to " + (rep.end_date || "") + " (IST)");
+
+                var series = rep.daily_sales || [];
+                var maxRev = series.reduce(function (m, row) {
+                    var v = Number(row.revenue || 0);
+                    return v > m ? v : m;
+                }, 0);
+                var $chart = $("#adminSalesChart");
+                if ($chart.length) {
+                    if (!series.length) {
+                        $chart.html('<p class="text-muted mb-0">No sales data in selected range.</p>');
+                    } else {
+                        var displaySeries = series.slice(-14);
+                        $chart.html(displaySeries.map(function (pt) {
+                            var rev = Number(pt.revenue || 0);
+                            var h = maxRev > 0 ? Math.max(6, Math.round((rev / maxRev) * 110)) : 6;
+                            var lbl = (pt.date || "").slice(5);
+                            return '<div class="bb_chart_col" title="' + esc(pt.date) + ': ' + formatINR(rev) + ' (' + pt.orders_count + ' orders)">' +
+                                '<div class="bb_chart_bar" style="height:' + h + 'px;"></div>' +
+                                '<span class="bb_chart_label">' + esc(lbl) + '</span>' +
+                                '</div>';
+                        }).join(""));
+                    }
+                }
+
+                var pop = rep.popular_items || [];
+                $("#adminReportPopularTbody").html(
+                    pop.length ? pop.map(function (it) {
+                        return '<tr><td><strong>' + esc(it.item_name) + '</strong></td><td>' + esc(it.quantity_sold) + '</td><td>' + formatINR(it.revenue) + '</td></tr>';
+                    }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No paid item sales in this range.</td></tr>'
+                );
+
+                var payRows = rep.payment_breakdown || [];
+                $("#adminReportPaymentsTbody").html(
+                    payRows.length ? payRows.map(function (p) {
+                        return '<tr><td><strong>' + esc(p.label) + '</strong></td><td>' + formatINR(p.paid_amount) + ' (' + p.paid_count + ')</td><td>' + formatINR(p.pending_amount) + '</td><td>' + formatINR(p.refunded_amount) + '</td></tr>';
+                    }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No payment records.</td></tr>'
+                );
+
+                var cats = rep.category_breakdown || [];
+                $("#adminReportCategoriesTbody").html(
+                    cats.length ? cats.map(function (c) {
+                        return '<tr><td><strong>' + esc(c.name) + '</strong></td><td>' + esc(c.total_items) + '</td><td>' + esc(c.available_items) + '</td></tr>';
+                    }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No categories yet.</td></tr>'
+                );
+            })
+            .catch(function (err) {
+                showToast((err && err.message) || "Unable to load reports.");
+            });
+    }
+
     function renderAdminPortal() {
         if (!$("#adminDashboard").length) {
             return;
         }
 
-        if ($("#statAvgRating").length || $("#adminFeedbackTbody").length) {
+        if ($("#statTodayRevenue").length || $("#adminRecentOrdersTbody").length) {
+            loadAdminDashboardPortal();
+        }
+
+        if ($("#adminFeedbackTbody").length) {
             loadAdminFeedbackPortal();
         }
 
-        if ($("#statTotalBookings").length || $("#adminReservationsTbody").length || $("#adminBookingsTbody").length || $("#adminRecentBookingsTbody").length) {
+        if ($("#adminReservationsTbody").length || $("#adminBookingsTbody").length) {
             loadAdminBookingsPortal();
         }
 
-        if ($("#statTotalOrders").length || $("#adminRecentOrdersTbody").length || $("#adminOrdersTbody").length || $("#adminReportPaymentsTbody").length) {
+        if ($("#adminOrdersTbody").length) {
             loadAdminOrdersPortal();
         }
 
@@ -1021,48 +1178,11 @@
         }
 
         if ($("#adminUsersTbody").length) {
-            $("#adminUsersTbody").html(
-                '<tr><td colspan="5" class="text-muted text-center py-3">Customer accounts are stored securely in MySQL; directory listing API will be added in a later phase.</td></tr>'
-            );
+            loadAdminCustomersPortal(1);
         }
 
         if ($("#adminReportPaymentsTbody").length) {
-            var payMap = {};
-            orders.forEach(function (ord) {
-                var m = ord.payment_method || "UPI";
-                if (!payMap[m]) { payMap[m] = { count: 0, total: 0 }; }
-                payMap[m].count += 1;
-                payMap[m].total += Number(ord.total_amount || 0);
-            });
-            var payKeys = Object.keys(payMap);
-            $("#adminReportPaymentsTbody").html(
-                payKeys.length ? payKeys.map(function (k) {
-                    return '<tr><td><strong>' + esc(k) + '</strong></td><td>' + payMap[k].count + '</td><td>' + formatINR(payMap[k].total) + '</td></tr>';
-                }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No order data yet.</td></tr>'
-            );
-        }
-
-        if ($("#adminReportCategoriesTbody").length) {
-            fetch("/api/v1/admin/menu/items/", { credentials: "same-origin" })
-                .then(function (r) { return r.ok ? r.json() : []; })
-                .then(function (items) {
-                    var catMap = {};
-                    items.forEach(function (it) {
-                        var c = it.category_name || "Other";
-                        if (!catMap[c]) { catMap[c] = { total: 0, avail: 0 }; }
-                        catMap[c].total += 1;
-                        if (it.is_available) { catMap[c].avail += 1; }
-                    });
-                    var keys = Object.keys(catMap);
-                    $("#adminReportCategoriesTbody").html(
-                        keys.length ? keys.map(function (c) {
-                            return '<tr><td><strong>' + esc(c) + '</strong></td><td>' + catMap[c].total + '</td><td>' + catMap[c].avail + '</td></tr>';
-                        }).join("") : '<tr><td colspan="3" class="text-muted text-center py-3">No menu categories yet.</td></tr>'
-                    );
-                })
-                .catch(function () {
-                    $("#adminReportCategoriesTbody").html('<tr><td colspan="3" class="text-muted text-center py-3">Unable to load menu report.</td></tr>');
-                });
+            loadAdminReportsPortal();
         }
     }
 
@@ -1073,11 +1193,6 @@
                 return r.json();
             })
             .then(function (orders) {
-                var revenue = orders.reduce(function (sum, o) {
-                    return o.order_status !== "CANCELLED" ? sum + Number(o.total_amount || 0) : sum;
-                }, 0);
-                $("#statTotalOrders").text(orders.length);
-                $("#statTotalRevenue").text(formatINR(revenue));
 
                 if ($("#adminRecentOrdersTbody").length) {
                     $("#adminRecentOrdersTbody").html(
@@ -2021,7 +2136,7 @@
                     formEl.reset();
                     selectedRating = 5;
                     $(".rating_star_btn").addClass("is-active");
-                    $fb.addClass("is-success").text("Thank you! Your verified review has been published.");
+                    $fb.addClass("is-success").text("Thank you! Your review has been submitted and is pending admin approval.");
                     return Promise.all([fetchPublicFeedback(), fetchCustomerFeedbackData()]);
                 })
                 .then(function () {
@@ -2064,6 +2179,34 @@
                     showToast("Feedback " + fb.feedback_code + (fb.is_published ? " published." : " hidden."));
                 })
                 .catch(function (err) { showToast(err.message); });
+        });
+
+        $(document).on("input change", "#admCustSearch, #admCustStatus", function () {
+            loadAdminCustomersPortal(1);
+        });
+
+        $(document).on("click", "#admCustPrevBtn", function () {
+            if (admCustPage > 1) { loadAdminCustomersPortal(admCustPage - 1); }
+        });
+
+        $(document).on("click", "#admCustNextBtn", function () {
+            loadAdminCustomersPortal(admCustPage + 1);
+        });
+
+        $(document).on("change", "#admRepPeriod", function () {
+            var isCustom = $(this).val() === "custom";
+            $("#admRepStart, #admRepEnd").prop("disabled", !isCustom);
+            if (!isCustom) {
+                loadAdminReportsPortal();
+            }
+        });
+
+        $(document).on("click", "#admRepApplyBtn", function () {
+            loadAdminReportsPortal();
+        });
+
+        $(document).on("click", "#admExportCsvBtn", function () {
+            window.location.href = "/api/v1/admin/reports/export/?" + buildReportQueryString();
         });
 
         // Responsive Admin Sidebar Drawer

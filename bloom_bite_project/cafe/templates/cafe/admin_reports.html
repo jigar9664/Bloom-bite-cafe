@@ -6,60 +6,115 @@
   <div class="admin_page_header">
     <div>
       <h1>Reports</h1>
-      <p>Summary analytics across orders, payments, menu categories, and ratings.</p>
+      <p>Date-range sales analytics, verified revenue, refunds, and popular items (IST).</p>
+    </div>
+    <div>
+      <button type="button" class="bb_btn_primary btn-sm" id="admExportCsvBtn">
+        <i class="fa fa-download" aria-hidden="true"></i> Export CSV
+      </button>
+    </div>
+  </div>
+
+  <div class="bb_record_card mb-3">
+    <div class="row align-items-end">
+      <div class="col-md-4 form-group mb-2 mb-md-0">
+        <label for="admRepPeriod">Report Range</label>
+        <select id="admRepPeriod" class="form-control">
+          <option value="daily">Today (IST)</option>
+          <option value="weekly">Last 7 Days</option>
+          <option value="monthly" selected>Last 30 Days</option>
+          <option value="custom">Custom Range</option>
+        </select>
+      </div>
+      <div class="col-md-3 form-group mb-2 mb-md-0">
+        <label for="admRepStart">Start Date</label>
+        <input id="admRepStart" type="date" class="form-control" disabled>
+      </div>
+      <div class="col-md-3 form-group mb-2 mb-md-0">
+        <label for="admRepEnd">End Date</label>
+        <input id="admRepEnd" type="date" class="form-control" disabled>
+      </div>
+      <div class="col-md-2 form-group mb-0">
+        <button type="button" class="bb_btn_primary w-100 btn-sm" id="admRepApplyBtn">Apply</button>
+      </div>
     </div>
   </div>
 
   <div class="admin_stats_grid">
     <div class="admin_stat_card">
+      <p>Collected Revenue (&#8377;)</p>
+      <h3 id="repCollectedRevenue">&#8377;0</h3>
+    </div>
+    <div class="admin_stat_card">
       <p>Total Orders</p>
-      <h3 id="statTotalOrders">0</h3>
+      <h3 id="repTotalOrders">0</h3>
     </div>
     <div class="admin_stat_card">
-      <p>Demo Revenue (&#8377;)</p>
-      <h3 id="statTotalRevenue">&#8377;0</h3>
+      <p>Pending Payments (&#8377;)</p>
+      <h3 id="repPendingAmount">&#8377;0</h3>
     </div>
     <div class="admin_stat_card">
-      <p>Event Bookings</p>
-      <h3 id="statTotalBookings">0</h3>
+      <p>Confirmed Refunds (&#8377;)</p>
+      <h3 id="repRefundedAmount">&#8377;0</h3>
     </div>
-    <div class="admin_stat_card">
-      <p>Average Rating</p>
-      <h3 id="statAvgRating">0.0 / 5</h3>
+  </div>
+
+  <div class="bb_record_card mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <h2 style="font-size:1.35rem;margin:0;">Daily Sales Trend (IST)</h2>
+      <small class="text-muted" id="repRangeLabel"></small>
     </div>
+    <div id="adminSalesChart" class="bb_sales_chart"></div>
   </div>
 
   <div class="row">
     <div class="col-lg-6 mb-3">
-      <h2 style="font-size:1.55rem;margin-bottom:10px;">Revenue by Payment Method</h2>
+      <h2 style="font-size:1.45rem;margin-bottom:10px;">Popular Menu Items (Paid Orders)</h2>
+      <div class="data_table_wrap">
+        <table class="admin_table" style="min-width:380px;">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>Qty Sold</th>
+              <th>Revenue (&#8377;)</th>
+            </tr>
+          </thead>
+          <tbody id="adminReportPopularTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="col-lg-6 mb-3">
+      <h2 style="font-size:1.45rem;margin-bottom:10px;">Revenue by Payment Method</h2>
       <div class="data_table_wrap">
         <table class="admin_table" style="min-width:400px;">
           <thead>
             <tr>
-              <th>Payment Method</th>
-              <th>Orders</th>
-              <th>Total (&#8377;)</th>
+              <th>Method</th>
+              <th>Paid</th>
+              <th>Pending</th>
+              <th>Refunded</th>
             </tr>
           </thead>
           <tbody id="adminReportPaymentsTbody"></tbody>
         </table>
       </div>
     </div>
+  </div>
 
-    <div class="col-lg-6 mb-3">
-      <h2 style="font-size:1.55rem;margin-bottom:10px;">Menu Items by Category</h2>
-      <div class="data_table_wrap">
-        <table class="admin_table" style="min-width:400px;">
-          <thead>
-            <tr>
-              <th>Category</th>
-              <th>Items</th>
-              <th>Available</th>
-            </tr>
-          </thead>
-          <tbody id="adminReportCategoriesTbody"></tbody>
-        </table>
-      </div>
+  <div class="mt-2">
+    <h2 style="font-size:1.45rem;margin-bottom:10px;">Menu Items by Category</h2>
+    <div class="data_table_wrap">
+      <table class="admin_table" style="min-width:400px;">
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Items</th>
+            <th>Available</th>
+          </tr>
+        </thead>
+        <tbody id="adminReportCategoriesTbody"></tbody>
+      </table>
     </div>
   </div>
 {% endblock %}

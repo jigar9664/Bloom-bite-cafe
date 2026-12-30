@@ -1640,6 +1640,39 @@ a:focus {
   color: #7d2a1c;
 }
 
+.bb_notif_header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.bb_notif_item {
+  padding: 13px 15px;
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.bb_notif_item.is-unread {
+  background: #fdf8ee;
+  border-color: var(--accent-gold);
+  border-left: 4px solid var(--accent-gold);
+}
+
+.bb_notif_dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  margin-right: 6px;
+}
+
 /* Inline Feedback Form (PDF Feedback Table) */
 .feedback_form_wrap {
   max-width: 680px;

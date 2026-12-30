@@ -7,15 +7,16 @@
 (function () {
     "use strict";
 
-    var KEYS = {
-        feedback: "bb_feedback_v1"
-    };
-
     var currentUser = null;
     var currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
     var customerOrders = [];
     var customerReservations = [];
     var customerEvents = [];
+    var customerNotifications = [];
+    var customerUnreadCount = 0;
+    var customerFeedback = [];
+    var eligibleFeedbackOrders = [];
+    var publicFeedback = [];
     var cafeTables = [];
     var eventPackages = [];
 
@@ -148,6 +149,44 @@
         });
     }
 
+    function fetchCustomerNotifications() {
+        if (!currentUser) {
+            customerNotifications = [];
+            customerUnreadCount = 0;
+            return Promise.resolve();
+        }
+        return apiRequest("GET", "/api/v1/notifications/")
+            .then(function (data) {
+                customerNotifications = (data && data.results) || [];
+                customerUnreadCount = (data && data.unread_count) || 0;
+            })
+            .catch(function () {
+                customerNotifications = [];
+                customerUnreadCount = 0;
+            });
+    }
+
+    function fetchPublicFeedback() {
+        return apiRequest("GET", "/api/v1/feedback/public/")
+            .then(function (data) { publicFeedback = data || []; return publicFeedback; })
+            .catch(function () { publicFeedback = []; return []; });
+    }
+
+    function fetchCustomerFeedbackData() {
+        if (!currentUser) {
+            customerFeedback = [];
+            eligibleFeedbackOrders = [];
+            return Promise.resolve();
+        }
+        return Promise.all([
+            apiRequest("GET", "/api/v1/feedback/").catch(function () { return []; }),
+            apiRequest("GET", "/api/v1/feedback/eligible-orders/").catch(function () { return []; })
+        ]).then(function (results) {
+            customerFeedback = results[0] || [];
+            eligibleFeedbackOrders = results[1] || [];
+        });
+    }
+
     function fetchCustomerOrders() {
         if (!currentUser) {
             customerOrders = [];
@@ -218,31 +257,6 @@
         toastTimer = setTimeout(function () {
             $toast.removeClass("is-visible");
         }, 3200);
-    }
-
-    // Seed sample feedback only when demo mode is enabled (until Phase 10)
-    function seedDemoData() {
-        if (!isDemoEnabled()) {
-            return;
-        }
-        if (!localStorage.getItem(KEYS.feedback)) {
-            writeStore(KEYS.feedback, [
-                {
-                    feedback_id: "FB-101",
-                    customer_name: "Ananya Patel",
-                    rating: 5,
-                    review: "Cappuccino microfoam is always silky and the chocolate croissant arrives warm every visit.",
-                    feedback_date: todayISO()
-                },
-                {
-                    feedback_id: "FB-102",
-                    customer_name: "Rohan Mehta",
-                    rating: 5,
-                    review: "Great blend of specialty coffee and classic masala chai. Grilled sourdough sandwich is a must-try.",
-                    feedback_date: todayISO()
-                }
-            ]);
-        }
     }
 
     // Inject shared Cart Drawer, Checkout Modal, and Account Modal once
@@ -459,6 +473,7 @@
                   '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "register" ? "active" : "") + '" data-acc-tab="register"><i class="fa fa-user-plus" aria-hidden="true"></i> Register</button>') +
             '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> Orders (' + customerOrders.length + ')</button>' +
             '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> Bookings (' + totalBookingsCount + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "notifications" ? "active" : "") + '" data-acc-tab="notifications"><i class="fa fa-bell" aria-hidden="true"></i> Alerts' + (customerUnreadCount ? ' (' + customerUnreadCount + ')' : '') + '</button>' +
             '</div>';
 
         var content = "";
@@ -546,7 +561,7 @@
                     }).join("")
                     : '<div class="bb_record_card text-center text-muted mb-0">No orders yet. Add menu items to your cart and place an in-cafe order.</div>';
             }
-        } else {
+        } else if (activeAccountTab === "bookings") {
             if (!currentUser) {
                 content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your in-cafe table reservations and event bookings.</div>';
             } else if (!customerReservations.length && !customerEvents.length) {
@@ -581,6 +596,29 @@
                         '</div>';
                 }).join("");
                 content = resHtml + evtHtml;
+            }
+        } else {
+            if (!currentUser) {
+                content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your order, payment, reservation, and event notifications.</div>';
+            } else {
+                var headerHtml = '<div class="bb_notif_header">' +
+                    '  <span class="text-muted" style="font-size:13.5px;"><strong>' + esc(customerUnreadCount) + '</strong> unread</span>' +
+                    (customerUnreadCount > 0 ? '<button type="button" class="admin_action_btn" id="bbMarkAllReadBtn">Mark all as read</button>' : '') +
+                    '</div>';
+                var listHtml = customerNotifications.length
+                    ? customerNotifications.map(function (n) {
+                        var dateTxt = n.created_at ? n.created_at.slice(0, 16).replace("T", " ") : "";
+                        return '' +
+                            '<div class="bb_notif_item ' + (n.is_read ? '' : 'is-unread') + '" data-read-notif="' + esc(n.id) + '">' +
+                            '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                            '    <strong>' + (n.is_read ? '' : '<span class="bb_notif_dot" aria-hidden="true"></span>') + esc(n.title) + '</strong>' +
+                            '    <small class="text-muted">' + esc(dateTxt) + '</small>' +
+                            '  </div>' +
+                            '  <p class="mb-0" style="font-size:13.5px;">' + esc(n.message) + '</p>' +
+                            '</div>';
+                    }).join("")
+                    : '<div class="bb_record_card text-center text-muted mb-0">No notifications yet.</div>';
+                content = headerHtml + listHtml;
             }
         }
 
@@ -756,28 +794,73 @@
         $wrap.html(resCards.concat(evtCards).join(""));
     }
 
-    // Render submitted feedback on index.html
+    // Render published feedback & eligible order selector on home.html from MySQL APIs
     function renderFeedbackList() {
         var $list = $("#submittedFeedbackList");
-        if (!$list.length) {
-            return;
-        }
-        var feedback = readStore(KEYS.feedback, []);
-        $list.html(feedback.slice().reverse().slice(0, 6).map(function (fb) {
-            var stars = "";
-            for (var i = 1; i <= 5; i++) {
-                stars += i <= Number(fb.rating) ? "&#9733;" : "&#9734;";
+        if ($list.length) {
+            if (!publicFeedback.length) {
+                $list.html('<p class="text-muted">No guest reviews published yet.</p>');
+            } else {
+                $list.html(publicFeedback.slice(0, 6).map(function (fb) {
+                    var stars = "";
+                    for (var i = 1; i <= 5; i++) {
+                        stars += i <= Number(fb.rating) ? "&#9733;" : "&#9734;";
+                    }
+                    var dateTxt = fb.created_at ? fb.created_at.slice(0, 10) : "";
+                    return '' +
+                        '<div class="bb_record_card mb-0">' +
+                        '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                        '    <strong>' + esc(fb.author_display_name) + '</strong>' +
+                        '    <span style="color:#c48825;">' + stars + '</span>' +
+                        '  </div>' +
+                        '  <p class="mb-1">' + esc(fb.review) + '</p>' +
+                        '  <small class="text-muted">Verified Order ' + esc(fb.order_number) + ' &middot; ' + esc(dateTxt) + '</small>' +
+                        '</div>';
+                }).join(""));
             }
-            return '' +
-                '<div class="bb_record_card mb-0">' +
-                '  <div class="d-flex justify-content-between align-items-center mb-1">' +
-                '    <strong>' + esc(fb.customer_name) + '</strong>' +
-                '    <span style="color:#c48825;">' + stars + '</span>' +
-                '  </div>' +
-                '  <p class="mb-1">' + esc(fb.review) + '</p>' +
-                '  <small class="text-muted">' + esc(fb.feedback_date) + '</small>' +
-                '</div>';
-        }).join(""));
+        }
+
+        var $sel = $("#fbOrderSelect");
+        if ($sel.length) {
+            if (!currentUser) {
+                $sel.html('<option value="">Sign in to review a completed order</option>');
+            } else if (!eligibleFeedbackOrders.length) {
+                $sel.html('<option value="">No unreviewed completed orders available</option>');
+            } else {
+                $sel.html(
+                    '<option value="">Select a completed order</option>' +
+                    eligibleFeedbackOrders.map(function (o) {
+                        return '<option value="' + esc(o.id) + '">' + esc(o.order_number) + ' — ' + formatINR(o.total_amount) + '</option>';
+                    }).join("")
+                );
+            }
+        }
+
+        var $myList = $("#myFeedbackList");
+        if ($myList.length) {
+            if (!currentUser || !customerFeedback.length) {
+                $myList.html("");
+            } else {
+                $myList.html(
+                    '<h5 class="mb-2">Your Submitted Reviews</h5>' +
+                    customerFeedback.map(function (fb) {
+                        var stars = "";
+                        for (var i = 1; i <= 5; i++) {
+                            stars += i <= Number(fb.rating) ? "&#9733;" : "&#9734;";
+                        }
+                        return '' +
+                            '<div class="bb_record_card">' +
+                            '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                            '    <strong>' + esc(fb.feedback_code) + ' (' + esc(fb.order_number) + ')</strong>' +
+                            '    <span style="color:#c48825;">' + stars + '</span>' +
+                            '  </div>' +
+                            '  <p class="mb-1">' + esc(fb.review) + '</p>' +
+                            '  <small class="text-muted">' + (fb.is_published ? 'Published on website' : 'Hidden by admin') + '</small>' +
+                            '</div>';
+                    }).join("")
+                );
+            }
+        }
     }
 
     // Admin Portal Dashboard rendering (admin_base.html & subpages)
@@ -872,17 +955,54 @@
         });
     }
 
+    function loadAdminFeedbackPortal() {
+        var params = [];
+        var search = $.trim($("#admFbSearch").val() || "");
+        var rating = $("#admFbRating").val() || "";
+        var published = $("#admFbPublished").val() || "";
+        if (search) { params.push("search=" + encodeURIComponent(search)); }
+        if (rating) { params.push("rating=" + encodeURIComponent(rating)); }
+        if (published) { params.push("published=" + encodeURIComponent(published)); }
+        var qs = params.length ? ("?" + params.join("&")) : "";
+
+        return apiRequest("GET", "/api/v1/admin/feedback/" + qs)
+            .then(function (data) {
+                var list = (data && data.results) || [];
+                var avg = (data && data.average_rating != null) ? Number(data.average_rating).toFixed(1) : "0.0";
+                $("#statAvgRating").text(avg + " / 5");
+                if ($("#adminFeedbackTbody").length) {
+                    $("#adminFeedbackTbody").html(
+                        list.length ? list.map(function (fb) {
+                            var badge = fb.is_published
+                                ? '<span class="status_badge is-paid">Published</span>'
+                                : '<span class="status_badge is-cancelled">Hidden</span>';
+                            var toggleText = fb.is_published ? "Hide" : "Publish";
+                            var nextPub = fb.is_published ? "false" : "true";
+                            return '' +
+                                '<tr>' +
+                                '  <td><strong>' + esc(fb.feedback_code) + '</strong></td>' +
+                                '  <td>' + esc(fb.customer_name) + '</td>' +
+                                '  <td>' + esc(fb.order_number) + '</td>' +
+                                '  <td>' + esc(fb.rating) + ' / 5</td>' +
+                                '  <td>' + esc(fb.review) + '</td>' +
+                                '  <td>' + badge + '</td>' +
+                                '  <td><button type="button" class="admin_action_btn" data-toggle-fb-id="' + esc(fb.id) + '" data-toggle-fb-pub="' + nextPub + '">' + toggleText + '</button></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No feedback matches the current filter.</td></tr>'
+                    );
+                }
+            })
+            .catch(function () {});
+    }
+
     function renderAdminPortal() {
         if (!$("#adminDashboard").length) {
             return;
         }
-        var feedback = isDemoEnabled() ? readStore(KEYS.feedback, []) : [];
 
-        var avgRating = feedback.length
-            ? (feedback.reduce(function (s, f) { return s + Number(f.rating || 0); }, 0) / feedback.length).toFixed(1)
-            : "0.0";
-
-        $("#statAvgRating").text(avgRating + " / 5");
+        if ($("#statAvgRating").length || $("#adminFeedbackTbody").length) {
+            loadAdminFeedbackPortal();
+        }
 
         if ($("#statTotalBookings").length || $("#adminReservationsTbody").length || $("#adminBookingsTbody").length || $("#adminRecentBookingsTbody").length) {
             loadAdminBookingsPortal();
@@ -903,21 +1023,6 @@
         if ($("#adminUsersTbody").length) {
             $("#adminUsersTbody").html(
                 '<tr><td colspan="5" class="text-muted text-center py-3">Customer accounts are stored securely in MySQL; directory listing API will be added in a later phase.</td></tr>'
-            );
-        }
-
-        if ($("#adminFeedbackTbody").length) {
-            $("#adminFeedbackTbody").html(
-                feedback.length ? feedback.slice().reverse().map(function (fb) {
-                    return '' +
-                        '<tr>' +
-                        '  <td>' + esc(fb.feedback_id) + '</td>' +
-                        '  <td><strong>' + esc(fb.customer_name) + '</strong></td>' +
-                        '  <td>' + esc(fb.rating) + ' / 5</td>' +
-                        '  <td>' + esc(fb.review) + '</td>' +
-                        '  <td>' + esc(fb.feedback_date) + '</td>' +
-                        '</tr>';
-                }).join("") : '<tr><td colspan="5" class="text-muted text-center py-3">No feedback yet.</td></tr>'
             );
         }
 
@@ -1149,13 +1254,12 @@
             displayYear.innerHTML = new Date().getFullYear();
         }
 
-        seedDemoData();
         injectSharedModals();
         updateCartBadge();
         loadPublicMenu();
         fetchTables();
         fetchEventPackages();
-        renderFeedbackList();
+        fetchPublicFeedback().then(renderFeedbackList);
         renderAdminPortal();
         ensureCsrfCookie();
         fetchCurrentUser().then(function () {
@@ -1164,9 +1268,16 @@
                 $("#bookPhone").val(currentUser.phone_no || "");
                 $("#bookEmail").val(currentUser.email || "");
             }
-            return Promise.all([fetchCart(), fetchCustomerOrders(), fetchCustomerBookings()]);
+            return Promise.all([
+                fetchCart(),
+                fetchCustomerOrders(),
+                fetchCustomerBookings(),
+                fetchCustomerNotifications(),
+                fetchCustomerFeedbackData()
+            ]);
         }).then(function () {
             renderSavedBookings();
+            renderFeedbackList();
         });
 
         if (typeof $.fn.niceSelect === "function" && $("select.nice-select").length) {
@@ -1186,7 +1297,11 @@
         $(document).on("click", ".js-open-account", function (e) {
             e.preventDefault();
             fetchCurrentUser().then(function () {
-                return Promise.all([fetchCustomerOrders(), fetchCustomerBookings()]);
+                return Promise.all([
+                    fetchCustomerOrders(),
+                    fetchCustomerBookings(),
+                    fetchCustomerNotifications()
+                ]);
             }).then(function () {
                 activeAccountTab = currentUser ? "profile" : "login";
                 renderAccountModal();
@@ -1879,31 +1994,76 @@
         $("#bbFeedbackForm").on("submit", function (e) {
             e.preventDefault();
             var $fb = $("#fbStatus");
-            if (!isDemoEnabled()) {
-                $fb.removeClass("is-success").addClass("is-error").text("Demo feedback submission is disabled in production mode.");
+            $fb.removeClass("is-success is-error");
+
+            if (!currentUser) {
+                $fb.addClass("is-error").text("Please sign in first to review a completed order.");
+                activeAccountTab = "login";
+                renderAccountModal();
+                openOverlay("#bbAccountOverlay");
                 return;
             }
-            var name = $.trim($("#fbName").val());
+
+            var orderId = Number($("#fbOrderSelect").val() || 0);
             var review = $.trim($("#fbReview").val());
-            if (!name || !review) {
-                $fb.removeClass("is-success").addClass("is-error").text("Enter your name and a short review before submitting.");
+            if (!orderId || !review) {
+                $fb.addClass("is-error").text("Select a completed order and write a short review before submitting.");
                 return;
             }
-            var list = readStore(KEYS.feedback, []);
-            list.push({
-                feedback_id: genId("FB"),
-                customer_name: name,
+
+            var formEl = this;
+            apiRequest("POST", "/api/v1/feedback/", {
+                order_id: orderId,
                 rating: selectedRating,
-                review: review,
-                feedback_date: todayISO()
-            });
-            writeStore(KEYS.feedback, list);
-            this.reset();
-            selectedRating = 5;
-            $(".rating_star_btn").addClass("is-active");
-            $fb.removeClass("is-error").addClass("is-success").text("Thank you! Your review has been added locally.");
-            renderFeedbackList();
-            renderAdminPortal();
+                review: review
+            })
+                .then(function () {
+                    formEl.reset();
+                    selectedRating = 5;
+                    $(".rating_star_btn").addClass("is-active");
+                    $fb.addClass("is-success").text("Thank you! Your verified review has been published.");
+                    return Promise.all([fetchPublicFeedback(), fetchCustomerFeedbackData()]);
+                })
+                .then(function () {
+                    renderFeedbackList();
+                    showToast("Feedback submitted.");
+                })
+                .catch(function (err) {
+                    $fb.addClass("is-error").text(err.message);
+                });
+        });
+
+        $(document).on("click", "[data-read-notif]", function () {
+            var id = $(this).attr("data-read-notif");
+            apiRequest("POST", "/api/v1/notifications/" + id + "/read/")
+                .then(function () { return fetchCustomerNotifications(); })
+                .then(function () { renderAccountModal(); })
+                .catch(function () {});
+        });
+
+        $(document).on("click", "#bbMarkAllReadBtn", function () {
+            apiRequest("POST", "/api/v1/notifications/read-all/")
+                .then(function () { return fetchCustomerNotifications(); })
+                .then(function () {
+                    renderAccountModal();
+                    showToast("All notifications marked as read.");
+                })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        $(document).on("input change", "#admFbSearch, #admFbRating, #admFbPublished", function () {
+            loadAdminFeedbackPortal();
+        });
+
+        $(document).on("click", "[data-toggle-fb-id]", function () {
+            var id = $(this).attr("data-toggle-fb-id");
+            var nextPub = $(this).attr("data-toggle-fb-pub") === "true";
+            apiRequest("PATCH", "/api/v1/admin/feedback/" + id + "/", { is_published: nextPub })
+                .then(function (fb) {
+                    loadAdminFeedbackPortal();
+                    showToast("Feedback " + fb.feedback_code + (fb.is_published ? " published." : " hidden."));
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
         // Responsive Admin Sidebar Drawer

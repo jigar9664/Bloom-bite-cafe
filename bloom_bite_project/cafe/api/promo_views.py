@@ -145,22 +145,40 @@ class CustomerCouponPreviewView(APIView):
         serializer.is_valid(raise_exception=True)
         customer = request.user.customer_profile
 
-        cart, _ = Cart.objects.get_or_create(customer=customer)
-        cart_items = list(cart.items.select_related("menu_item", "menu_item__category"))
-        if not cart_items:
-            return Response({"detail": "Your cart is empty."}, status=status.HTTP_400_BAD_REQUEST)
-
         maps = load_active_markup_maps()
         priced_items = []
-        for ci in cart_items:
-            p = resolve_item_pricing(ci.menu_item, maps)
+        direct_item_id = request.data.get("direct_item_id")
+        if direct_item_id:
+            try:
+                qty = max(1, min(50, int(request.data.get("direct_qty") or 1)))
+                menu_item = MenuItem.objects.select_related("category").get(
+                    pk=int(direct_item_id), is_available=True, category__is_active=True
+                )
+            except (TypeError, ValueError, MenuItem.DoesNotExist):
+                return Response({"detail": "Selected menu item is unavailable."}, status=status.HTTP_400_BAD_REQUEST)
+            p = resolve_item_pricing(menu_item, maps)
             priced_items.append(
                 {
-                    "menu_item_id": ci.menu_item_id,
-                    "category_id": ci.menu_item.category_id,
-                    "line_total": p["selling_price"] * ci.quantity,
+                    "menu_item_id": menu_item.id,
+                    "category_id": menu_item.category_id,
+                    "line_total": p["selling_price"] * qty,
                 }
             )
+        else:
+            cart, _ = Cart.objects.get_or_create(customer=customer)
+            cart_items = list(cart.items.select_related("menu_item", "menu_item__category"))
+            if not cart_items:
+                return Response({"detail": "Your cart is empty."}, status=status.HTTP_400_BAD_REQUEST)
+
+            for ci in cart_items:
+                p = resolve_item_pricing(ci.menu_item, maps)
+                priced_items.append(
+                    {
+                        "menu_item_id": ci.menu_item_id,
+                        "category_id": ci.menu_item.category_id,
+                        "line_total": p["selling_price"] * ci.quantity,
+                    }
+                )
         subtotal = sum((p["line_total"] for p in priced_items), Decimal("0.00"))
 
         try:
@@ -193,19 +211,38 @@ class CustomerEligibleCouponsView(APIView):
 
     def get(self, request):
         customer = request.user.customer_profile
-        cart, _ = Cart.objects.get_or_create(customer=customer)
-        cart_items = list(cart.items.select_related("menu_item", "menu_item__category"))
         maps = load_active_markup_maps()
         priced_items = []
-        for ci in cart_items:
-            p = resolve_item_pricing(ci.menu_item, maps)
-            priced_items.append(
-                {
-                    "menu_item_id": ci.menu_item_id,
-                    "category_id": ci.menu_item.category_id,
-                    "line_total": p["selling_price"] * ci.quantity,
-                }
-            )
+        direct_item_id = request.query_params.get("direct_item_id")
+        if direct_item_id:
+            try:
+                qty = max(1, min(50, int(request.query_params.get("direct_qty") or 1)))
+                menu_item = MenuItem.objects.select_related("category").get(
+                    pk=int(direct_item_id), is_available=True, category__is_active=True
+                )
+            except (TypeError, ValueError, MenuItem.DoesNotExist):
+                menu_item = None
+            if menu_item:
+                p = resolve_item_pricing(menu_item, maps)
+                priced_items.append(
+                    {
+                        "menu_item_id": menu_item.id,
+                        "category_id": menu_item.category_id,
+                        "line_total": p["selling_price"] * qty,
+                    }
+                )
+        else:
+            cart, _ = Cart.objects.get_or_create(customer=customer)
+            cart_items = list(cart.items.select_related("menu_item", "menu_item__category"))
+            for ci in cart_items:
+                p = resolve_item_pricing(ci.menu_item, maps)
+                priced_items.append(
+                    {
+                        "menu_item_id": ci.menu_item_id,
+                        "category_id": ci.menu_item.category_id,
+                        "line_total": p["selling_price"] * ci.quantity,
+                    }
+                )
         now = timezone.now()
         coupons = (
             Coupon.objects.prefetch_related("categories", "items")

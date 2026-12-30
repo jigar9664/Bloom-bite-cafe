@@ -188,16 +188,19 @@ class SchemaModelsAndSeedTests(TestCase):
         self.user_b = User.objects.create_user(username="rohan@example.com", email="rohan@example.com", password="StrongPassword123!")
         self.cust_a = Customer.objects.create(user=self.user_a, customer_code="CUST-901", full_name="Ananya Patel", phone_no="9876543210")
         self.cust_b = Customer.objects.create(user=self.user_b, customer_code="CUST-902", full_name="Rohan Mehta", phone_no="9876501234")
-        self.table_2 = CafeTable.objects.get(table_label="Table 1")
-        self.table_4 = CafeTable.objects.get(table_label="Table 3")
+        self.table_2 = CafeTable.objects.get(table_label="Table 5")
+        self.table_4 = CafeTable.objects.get(table_label="Table 11")
         self.item = MenuItem.objects.get(item_code="BB-104")
 
     def test_seed_is_idempotent_and_creates_no_fictional_records(self):
         call_command("seed_cafe_data")
         self.assertEqual(MenuCategory.objects.count(), 5)
         self.assertEqual(MenuItem.objects.count(), 30)
-        self.assertEqual(CafeTable.objects.count(), 6)
-        self.assertEqual(list(CafeTable.objects.order_by("id").values_list("capacity", flat=True)), [2, 2, 4, 4, 6, 8])
+        self.assertEqual(CafeTable.objects.count(), 16)
+        self.assertEqual(
+            list(CafeTable.objects.order_by("id").values_list("capacity", flat=True)),
+            [1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4],
+        )
         self.assertEqual(EventPackage.objects.count(), 4)
         self.assertEqual(EventPackage.objects.get(name="Classic Cafe Table").default_duration_minutes, 60)
         self.assertEqual(EventPackage.objects.get(name="Full Lounge Booking").default_duration_minutes, 180)
@@ -502,7 +505,7 @@ class ConcurrentMySQLBookingTests(TransactionTestCase):
                     start_time=time(16, 0),
                     duration_minutes=60,
                     end_time=time(17, 0),
-                    guest_count=2,
+                    guest_count=1,
                 )
                 results.append("ok")
             except ValidationError:
@@ -538,7 +541,7 @@ class ConcurrentMySQLBookingTests(TransactionTestCase):
                     start_time=time(15, 0),
                     duration_minutes=60,
                     end_time=time(16, 0),
-                    guest_count=2,
+                    guest_count=1,
                 )
                 results.append("res_ok")
             except ValidationError:
@@ -1106,7 +1109,7 @@ class Phase7CartOrderPaymentTests(TestCase):
     def test_tables_endpoint_and_cart_ownership_isolation(self):
         tables_resp = self.client_a.get(reverse("api_v1:tables"))
         self.assertEqual(tables_resp.status_code, 200)
-        self.assertEqual(len(tables_resp.json()), 6)
+        self.assertEqual(len(tables_resp.json()), 16)
 
         # Unauthenticated cart blocked
         self.assertEqual(self.client_a.get(reverse("api_v1:cart")).status_code, 403)
@@ -1723,9 +1726,9 @@ class Phase9BookingManagementTests(TransactionTestCase):
         self.assertEqual(pkg_resp.status_code, 200)
         pkgs = {p["name"]: p for p in pkg_resp.json()}
         self.assertEqual(len(pkgs), 4)
-        self.assertEqual(pkgs["Classic Cafe Table"]["max_guests"], 8)
+        self.assertEqual(pkgs["Classic Cafe Table"]["max_guests"], 4)
         self.assertEqual(pkgs["Classic Cafe Table"]["default_duration_minutes"], 60)
-        self.assertEqual(pkgs["Full Lounge Booking"]["max_guests"], 26)
+        self.assertEqual(pkgs["Full Lounge Booking"]["max_guests"], 40)
         self.assertEqual(pkgs["Full Lounge Booking"]["default_duration_minutes"], 180)
 
         future_date = (timezone.localdate() + timedelta(days=4)).isoformat()
@@ -1736,24 +1739,32 @@ class Phase9BookingManagementTests(TransactionTestCase):
         )
         self.assertEqual(bad_avail.status_code, 400)
 
+        # Solo (1-person) availability returns all 16 active tables (4 solo + 6 two-seat + 6 four-seat)
+        solo_avail = self.client_a.get(
+            reverse("api_v1:booking_availability") + f"?date={future_date}&start_time=11:00&guest_count=1"
+        )
+        self.assertEqual(solo_avail.status_code, 200)
+        self.assertTrue(solo_avail.json()["is_available"])
+        self.assertEqual(len(solo_avail.json()["available_tables"]), 16)
+
         ok_avail = self.client_a.get(
-            reverse("api_v1:booking_availability") + f"?date={future_date}&start_time=11:00&guest_count=6"
+            reverse("api_v1:booking_availability") + f"?date={future_date}&start_time=11:00&guest_count=4"
         )
         self.assertEqual(ok_avail.status_code, 200)
         self.assertTrue(ok_avail.json()["is_available"])
-        self.assertEqual(len(ok_avail.json()["available_tables"]), 2)  # 6-seat and 8-seat tables
+        self.assertEqual(len(ok_avail.json()["available_tables"]), 6)  # 6 four-seat tables
 
         # 3. Create table reservation (with CSRF) and test 15-min buffer conflict
         csrf_a = self._csrf(self.client_a)
-        table_6 = CafeTable.objects.filter(capacity=6).first()
+        table_4 = CafeTable.objects.filter(capacity=4).first()
         res_resp = self.client_a.post(
             reverse("api_v1:reservations"),
             data={
-                "table_id": table_6.id,
+                "table_id": table_4.id,
                 "reservation_date": future_date,
                 "start_time": "11:00",
                 "duration_minutes": 60,
-                "guest_count": 6,
+                "guest_count": 4,
                 "special_request": "Quiet corner",
             },
             content_type="application/json",
@@ -1762,11 +1773,11 @@ class Phase9BookingManagementTests(TransactionTestCase):
         self.assertEqual(res_resp.status_code, 201)
         res_id = res_resp.json()["id"]
 
-        # 12:05 on same table overlaps 11:00-12:00 + 15-min buffer -> 409
+        # 12:05 on same table overlaps 11:00-12:00 + 15-min buffer -> 409 (other customer must wait)
         buf_conflict = self.client_a.post(
             reverse("api_v1:reservations"),
             data={
-                "table_id": table_6.id,
+                "table_id": table_4.id,
                 "reservation_date": future_date,
                 "start_time": "12:05",
                 "duration_minutes": 60,
@@ -2940,7 +2951,7 @@ class Phase13DashboardAndReportsTests(TransactionTestCase):
         self.item.save()
 
         # Future booking & feedback
-        table = CafeTable.objects.first()
+        table = CafeTable.objects.filter(capacity__gte=2).first()
         Reservation.objects.create(
             reservation_code="RES-P13-1",
             customer=self.customer,

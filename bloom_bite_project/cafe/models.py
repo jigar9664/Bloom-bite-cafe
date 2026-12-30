@@ -831,6 +831,7 @@ class Notification(models.Model):
     title = models.CharField(max_length=120)
     message = models.TextField()
     is_read = models.BooleanField(default=False, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True, db_index=True)
     related_object_id = models.CharField(max_length=32, blank=True)
     dedupe_key = models.CharField(max_length=120, null=True, blank=True, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)

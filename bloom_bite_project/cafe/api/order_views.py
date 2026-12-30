@@ -201,43 +201,78 @@ class CustomerOrderListCreateView(APIView):
         if data["service_type"] == Order.ServiceType.DINE_IN:
             table = get_object_or_404(CafeTable, pk=data["table_id"], is_active=True)
 
+        direct_item_data = data.get("direct_item")
+        is_direct_order = bool(direct_item_data)
+
         with transaction.atomic():
-            cart = Cart.objects.select_for_update().filter(customer=customer).first()
-            cart_items = (
-                list(
-                    cart.items.select_related("menu_item", "menu_item__category").select_for_update()
-                )
-                if cart
-                else []
-            )
-            if not cart_items:
-                raise DRFValidationError({"cart": "Your cart is empty."})
-
-            for ci in cart_items:
-                if not ci.menu_item.category.is_active or not ci.menu_item.is_available:
-                    raise DRFValidationError(
-                        {"cart": f"{ci.menu_item.name} is no longer available. Remove it before checkout."}
-                    )
-
             maps = load_active_markup_maps()
             priced_items = []
-            for ci in cart_items:
-                p = resolve_item_pricing(ci.menu_item, maps)
-                line_total = p["selling_price"] * ci.quantity
+            cart = None
+
+            if is_direct_order:
+                menu_item = (
+                    MenuItem.objects.select_related("category")
+                    .select_for_update()
+                    .filter(pk=direct_item_data["menu_item_id"])
+                    .first()
+                )
+                if not menu_item:
+                    raise DRFValidationError({"direct_item": "Selected menu item was not found."})
+                if not menu_item.category.is_active or not menu_item.is_available:
+                    raise DRFValidationError(
+                        {"direct_item": f"{menu_item.name} is no longer available."}
+                    )
+                qty = int(direct_item_data.get("quantity") or 1)
+                p = resolve_item_pricing(menu_item, maps)
                 priced_items.append(
                     {
-                        "cart_item": ci,
-                        "menu_item": ci.menu_item,
-                        "menu_item_id": ci.menu_item_id,
-                        "category_id": ci.menu_item.category_id,
+                        "cart_item": None,
+                        "menu_item": menu_item,
+                        "menu_item_id": menu_item.id,
+                        "category_id": menu_item.category_id,
                         "base_price": p["base_price"],
                         "markup_percentage": p["markup_percentage"],
                         "markup_amount": p["markup_amount"],
                         "selling_price": p["selling_price"],
-                        "quantity": ci.quantity,
-                        "line_total": line_total,
+                        "quantity": qty,
+                        "line_total": p["selling_price"] * qty,
                     }
                 )
+            else:
+                cart = Cart.objects.select_for_update().filter(customer=customer).first()
+                cart_items = (
+                    list(
+                        cart.items.select_related("menu_item", "menu_item__category").select_for_update()
+                    )
+                    if cart
+                    else []
+                )
+                if not cart_items:
+                    raise DRFValidationError({"cart": "Your cart is empty."})
+
+                for ci in cart_items:
+                    if not ci.menu_item.category.is_active or not ci.menu_item.is_available:
+                        raise DRFValidationError(
+                            {"cart": f"{ci.menu_item.name} is no longer available. Remove it before checkout."}
+                        )
+
+                for ci in cart_items:
+                    p = resolve_item_pricing(ci.menu_item, maps)
+                    line_total = p["selling_price"] * ci.quantity
+                    priced_items.append(
+                        {
+                            "cart_item": ci,
+                            "menu_item": ci.menu_item,
+                            "menu_item_id": ci.menu_item_id,
+                            "category_id": ci.menu_item.category_id,
+                            "base_price": p["base_price"],
+                            "markup_percentage": p["markup_percentage"],
+                            "markup_amount": p["markup_amount"],
+                            "selling_price": p["selling_price"],
+                            "quantity": ci.quantity,
+                            "line_total": line_total,
+                        }
+                    )
 
             subtotal = sum((p["line_total"] for p in priced_items), Decimal("0.00"))
             coupon_code = (data.get("coupon_code") or "").strip().upper()
@@ -305,7 +340,8 @@ class CustomerOrderListCreateView(APIView):
                     masked_details=(data.get("masked_details") or method).strip()[:100],
                 )
 
-            cart.items.all().delete()
+            if not is_direct_order and cart is not None:
+                cart.items.all().delete()
 
             if is_zero_payable:
                 msg_suffix = " Settled (₹0.00)."

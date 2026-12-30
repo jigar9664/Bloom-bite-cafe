@@ -8,6 +8,9 @@
     "use strict";
 
     var currentUser = null;
+    var pendingAuthAction = null;
+    var resumeCheckoutModal = null;
+    var directCheckoutItem = null;
     var currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
     var customerOrders = [];
     var customerReservations = [];
@@ -92,9 +95,14 @@
             .then(function (res) { return res.ok ? res.json() : null; })
             .then(function (data) {
                 currentUser = (data && data.authenticated && data.role === "customer") ? data.customer : null;
+                updateAuthNavbarState();
                 return currentUser;
             })
-            .catch(function () { currentUser = null; return null; });
+            .catch(function () {
+                currentUser = null;
+                updateAuthNavbarState();
+                return null;
+            });
     }
 
     function fetchTables() {
@@ -155,6 +163,47 @@
         });
     }
 
+    var prevCustomerUnread = null;
+    var sharedAudioCtx = null;
+
+    function unlockNotificationAudio() {
+        try {
+            var AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) { return; }
+            if (!sharedAudioCtx) {
+                sharedAudioCtx = new AudioCtx();
+            }
+            if (sharedAudioCtx.state === "suspended") {
+                sharedAudioCtx.resume().catch(function () {});
+            }
+        } catch (e) {}
+    }
+    $(document).one("click keydown touchstart", unlockNotificationAudio);
+
+    function playNotificationChime() {
+        try {
+            var AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) { return; }
+            var ctx = sharedAudioCtx || new AudioCtx();
+            sharedAudioCtx = ctx;
+            if (ctx.state === "suspended") {
+                ctx.resume().catch(function () {});
+            }
+            var now = ctx.currentTime;
+            var osc = ctx.createOscillator();
+            var gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(880, now);
+            osc.frequency.setValueAtTime(1046.5, now + 0.09);
+            gain.gain.setValueAtTime(0.06, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.29);
+        } catch (e) {}
+    }
+
     function updateCustomerNotifBadge() {
         var count = Number(customerUnreadCount || 0);
         $("#navNotifBadge").text(count).attr("data-count", count);
@@ -164,13 +213,18 @@
         if (!currentUser) {
             customerNotifications = [];
             customerUnreadCount = 0;
+            prevCustomerUnread = null;
             updateCustomerNotifBadge();
             return Promise.resolve();
         }
         return apiRequest("GET", "/api/v1/notifications/")
             .then(function (data) {
                 customerNotifications = (data && data.results) || [];
-                customerUnreadCount = (data && data.unread_count) || 0;
+                customerUnreadCount = Number((data && data.unread_count) || 0);
+                if (prevCustomerUnread !== null && customerUnreadCount > prevCustomerUnread) {
+                    playNotificationChime();
+                }
+                prevCustomerUnread = customerUnreadCount;
                 updateCustomerNotifBadge();
             })
             .catch(function () {
@@ -244,16 +298,76 @@
     }
 
     var toastTimer = null;
+    var lastToastMsg = "";
     function showToast(msg) {
+        var cleanMsg = $.trim(String(msg || ""));
+        if (!cleanMsg) { return; }
         var $toast = $(".demo_toast");
         if (!$toast.length) {
-            $toast = $('<div class="demo_toast" role="status" aria-live="polite"></div>').appendTo("body");
+            $toast = $('<div class="demo_toast" role="status" aria-live="polite" aria-atomic="true"></div>').appendTo("body");
         }
-        $toast.text(msg).addClass("is-visible");
+        if ($toast.hasClass("is-visible") && lastToastMsg === cleanMsg) {
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(function () {
+                $toast.removeClass("is-visible");
+            }, 3000);
+            return;
+        }
+        lastToastMsg = cleanMsg;
+        $toast.removeClass("is-visible");
+        void $toast[0].offsetWidth;
+        $toast.html('<span class="bb_toast_msg"></span>').find(".bb_toast_msg").text(cleanMsg);
+        $toast.addClass("is-visible");
         clearTimeout(toastTimer);
         toastTimer = setTimeout(function () {
             $toast.removeClass("is-visible");
-        }, 3200);
+        }, 3000);
+    }
+
+    function updateAuthNavbarState() {
+        var $accBtns = $(".js-open-account");
+        if (currentUser) {
+            var label = "Signed in as " + (currentUser.full_name || currentUser.email || "Customer");
+            $accBtns.addClass("is-authenticated").attr("title", label).attr("aria-label", label);
+        } else {
+            $accBtns.removeClass("is-authenticated").attr("title", "My Account").attr("aria-label", "Customer account and profile");
+        }
+    }
+
+    function completeCustomerAuth(user, welcomeMsg) {
+        currentUser = user;
+        updateAuthNavbarState();
+        closeOverlays();
+        showToast(welcomeMsg);
+
+        Promise.all([
+            fetchCustomerNotifications(),
+            fetchCart(),
+            fetchCustomerOrders(),
+            fetchCustomerBookings(),
+            fetchCustomerFeedbackData()
+        ]).then(function () {
+            renderSavedBookings();
+            var action = pendingAuthAction;
+            pendingAuthAction = null;
+            if (!action) { return; }
+            if (action.type === "add_to_cart") {
+                addToCart(action.menuItemId, action.name, action.price);
+            } else if (action.type === "buy_now") {
+                directCheckoutItem = {
+                    menu_item_id: Number(action.menuItemId),
+                    name: action.name,
+                    unit_price: Number(action.price || 0),
+                    quantity: 1
+                };
+                if (typeof resumeCheckoutModal === "function") {
+                    resumeCheckoutModal();
+                }
+            } else if (action.type === "booking") {
+                var $bf = $(".booking_form");
+                if ($bf.length) { $bf.trigger("submit"); }
+            }
+        });
     }
 
     // Inject shared Cart Drawer, Checkout Modal, and Account Modal once
@@ -385,6 +499,23 @@
             '  </div>' +
             '</div>' +
 
+            /* Order Placed Successfully Celebration Modal */
+            '<div class="bb_overlay" id="bbOrderSuccessOverlay" role="dialog" aria-modal="true" aria-labelledby="bbOrderSuccessTitle">' +
+            '  <div class="bb_dialog bb_success_dialog">' +
+            '    <div class="bb_success_icon_wrap" aria-hidden="true">' +
+            '      <svg viewBox="0 0 36 36"><path d="M8 18.5 L15 25.5 L28 11.5" /></svg>' +
+            '    </div>' +
+            '    <h3 id="bbOrderSuccessTitle" class="bb_success_title">Order Placed Successfully!</h3>' +
+            '    <p id="bbOrderSuccessSub" class="bb_success_sub"></p>' +
+            '    <div id="bbOrderSuccessBadge" class="bb_success_badge"></div>' +
+            '    <div id="bbOrderSuccessMeta" class="bb_success_meta"></div>' +
+            '    <div class="bb_success_actions">' +
+            '      <button type="button" class="bb_btn_primary" id="bbSuccessTrackBtn">Track Order</button>' +
+            '      <button type="button" class="bb_btn_secondary" data-bb-close>Continue Browsing</button>' +
+            '    </div>' +
+            '  </div>' +
+            '</div>' +
+
             /* Right-Side Sliding My Activity Drawer (My Orders & My Bookings) */
             '<div class="bb_overlay bb_overlay--drawer" id="bbActivityOverlay" role="dialog" aria-modal="true" aria-labelledby="bbActivityTitle">' +
             '  <div class="bb_dialog">' +
@@ -419,6 +550,28 @@
     function closeOverlays() {
         $(".bb_overlay").removeClass("is-open");
         $("body").css("overflow", "");
+    }
+
+    function showOrderSuccessModal(opts) {
+        var o = opts || {};
+        $("#bbOrderSuccessSub").text(o.subtitle || "Your in-cafe order has been confirmed.");
+        $("#bbOrderSuccessBadge").text((o.orderNumber || "Order") + (o.statusLabel ? " · " + o.statusLabel : ""));
+        var metaLines = [];
+        if (o.tableLabel) {
+            metaLines.push("<div><strong>Service:</strong> " + esc(o.tableLabel) + "</div>");
+        }
+        if (o.totalLabel) {
+            metaLines.push("<div><strong>Total:</strong> " + esc(o.totalLabel) + "</div>");
+        }
+        if (o.paymentLabel) {
+            metaLines.push("<div><strong>Payment:</strong> " + esc(o.paymentLabel) + "</div>");
+        }
+        if (o.txnRef) {
+            metaLines.push("<div><strong>Transaction Ref:</strong> " + esc(o.txnRef) + "</div>");
+        }
+        $("#bbOrderSuccessMeta").html(metaLines.join(""));
+        openOverlay("#bbOrderSuccessOverlay");
+        showToast("Order " + (o.orderNumber || "") + " placed successfully!");
     }
 
     // Cart rendering & badge update (backed by /api/v1/cart/)
@@ -467,12 +620,18 @@
         $("#bbCartTotal").text(formatINR(currentCart.subtotal_amount || 0));
     }
 
-    function addToCart(menuItemId, name, price) {
+    function addToCart(menuItemId, name, price, pendingType) {
         if (!currentUser) {
+            pendingAuthAction = {
+                type: pendingType || "add_to_cart",
+                menuItemId: Number(menuItemId),
+                name: name,
+                price: price
+            };
             activeAccountTab = "login";
             renderAccountModal();
             openOverlay("#bbAccountOverlay");
-            showToast("Please sign in to add " + name + " to your cart.");
+            showToast("Please sign in to continue.");
             return Promise.resolve(null);
         }
         return apiRequest("POST", "/api/v1/cart/items/", { menu_item_id: Number(menuItemId), quantity: 1 })
@@ -550,27 +709,27 @@
         if (!currentUser && activeAccountTab === "login") {
             content = '' +
                 '<form id="bbLoginForm" novalidate>' +
-                '  <div class="form-group"><label for="loginEmail">Email</label><input id="loginEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
-                '  <div class="form-group"><label for="loginPass">Password</label>' + pwdInputHtml("loginPass", "Enter password", "current-password", true) + '</div>' +
+                '  <div class="form-group"><label for="loginEmail">Email</label><input id="loginEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"><div class="bb_field_error" id="errLoginEmail"></div></div>' +
+                '  <div class="form-group"><label for="loginPass">Password</label>' + pwdInputHtml("loginPass", "Enter password", "current-password", true) + '<div class="bb_field_error" id="errLoginPass"></div></div>' +
                 '  <div class="d-flex justify-content-between align-items-center mb-3" style="font-size:13px;">' +
                 '    <button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="forgot">Forgot password?</button>' +
                 '    <button type="button" class="btn btn-link p-0" style="color:#d6cfc7;" data-acc-tab="register">Need an account? <strong style="color:#ffbe33;">Sign Up</strong></button>' +
                 '  </div>' +
-                '  <button type="submit" class="bb_btn_primary w-100">Login</button>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '  <button type="submit" class="bb_btn_primary w-100">Login</button>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "register") {
             var d = pendingRegDraft || {};
             content = '' +
                 '<form id="bbRegisterForm" novalidate>' +
-                '  <div class="form-group"><label for="regName">Full Name</label><input id="regName" type="text" class="form-control" required placeholder="Full name" value="' + esc(d.full_name || "") + '"></div>' +
-                '  <div class="form-group"><label for="regEmail">Email</label><input id="regEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com" value="' + esc(d.email || "") + '"></div>' +
-                '  <div class="form-group"><label for="regPhone">Phone Number</label><input id="regPhone" type="tel" class="form-control" required placeholder="9876543210" value="' + esc(d.phone_no || "") + '"></div>' +
+                '  <div class="form-group"><label for="regName">Full Name</label><input id="regName" type="text" class="form-control" required placeholder="Full name" value="' + esc(d.full_name || "") + '"><div class="bb_field_error" id="errRegName"></div></div>' +
+                '  <div class="form-group"><label for="regEmail">Email</label><input id="regEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com" value="' + esc(d.email || "") + '"><div class="bb_field_error" id="errRegEmail"></div></div>' +
+                '  <div class="form-group"><label for="regPhone">Phone Number</label><input id="regPhone" type="tel" class="form-control" required placeholder="9876543210" value="' + esc(d.phone_no || "") + '"><div class="bb_field_error" id="errRegPhone"></div></div>' +
                 '  <div class="form-group"><label for="regAddr">City / Area <small class="text-muted">(Optional — Dine-in only)</small></label><input id="regAddr" type="text" class="form-control" placeholder="e.g. Ahmedabad" value="' + esc(d.address || "") + '"></div>' +
-                '  <div class="form-group"><label for="regPass">Password</label>' + pwdInputHtml("regPass", "At least 8 characters", "new-password", true) + '</div>' +
-                '  <button type="submit" class="bb_btn_primary w-100" id="bbRegSubmitBtn">Continue &amp; Send OTP</button>' +
-                '  <div class="text-center mt-2" style="font-size:13px;">Already registered? <button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
+                '  <div class="form-group"><label for="regPass">Password</label>' + pwdInputHtml("regPass", "At least 8 characters", "new-password", true) + '<div class="bb_field_error" id="errRegPass"></div></div>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '  <button type="submit" class="bb_btn_primary w-100" id="bbRegSubmitBtn">Register Account</button>' +
+                '  <div class="text-center mt-2" style="font-size:13px;">Already registered? <button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "register_otp") {
             var regEmail = (pendingRegDraft && pendingRegDraft.email) || "your email";
@@ -579,8 +738,9 @@
             }).join("");
             content = '' +
                 '<form id="bbRegisterOtpForm" novalidate>' +
-                '  <p class="mb-2" style="font-size:13.5px;color:#3d352e;">Enter the 6-digit code sent to <strong>' + esc(regEmail) + '</strong>.</p>' +
+                '  <p class="mb-2" style="font-size:13.5px;color:#3d352e;">Enter the 6-digit verification code sent to <strong>' + esc(regEmail) + '</strong>.</p>' +
                 '  <div class="bb_otp_grid">' + boxesHtml + '</div>' +
+                '  <div class="bb_field_error mb-2" id="errRegOtp"></div>' +
                 '  <div class="bb_otp_meta">' +
                 '    <span id="bbOtpExpireLabel">Expires in 5:00</span>' +
                 '    <div class="d-flex" style="gap:8px;">' +
@@ -588,17 +748,17 @@
                 '      <button type="button" class="admin_action_btn" id="bbOtpChangeEmailBtn">Change Email</button>' +
                 '    </div>' +
                 '  </div>' +
-                '  <button type="submit" class="bb_btn_primary w-100" id="bbOtpVerifyBtn">Verify &amp; Create Account</button>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '  <button type="submit" class="bb_btn_primary w-100" id="bbOtpVerifyBtn">Verify &amp; Create Account</button>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "forgot") {
             content = '' +
                 '<form id="bbForgotForm" novalidate>' +
                 '  <p style="font-size:13.5px;color:#3d352e;">Enter your registered customer email to receive a 6-digit password reset code.</p>' +
-                '  <div class="form-group"><label for="forgotEmail">Registered Email</label><input id="forgotEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com" value="' + esc(pendingResetEmail) + '"></div>' +
+                '  <div class="form-group"><label for="forgotEmail">Registered Email</label><input id="forgotEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com" value="' + esc(pendingResetEmail) + '"><div class="bb_field_error" id="errForgotEmail"></div></div>' +
+                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '  <button type="submit" class="bb_btn_primary w-100" id="bbForgotSubmitBtn">Send Reset Code</button>' +
                 '  <div class="text-center mt-2" style="font-size:13px;"><button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
-                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "reset_confirm") {
             var resetBoxesHtml = [0, 1, 2, 3, 4, 5].map(function (idx) {
@@ -608,6 +768,7 @@
                 '<form id="bbResetConfirmForm" novalidate>' +
                 '  <p class="mb-2" style="font-size:13.5px;color:#3d352e;">Enter the 6-digit code sent to <strong>' + esc(pendingResetEmail || "your email") + '</strong> and choose a new password.</p>' +
                 '  <div class="bb_otp_grid">' + resetBoxesHtml + '</div>' +
+                '  <div class="bb_field_error mb-2" id="errResetOtp"></div>' +
                 '  <div class="bb_otp_meta">' +
                 '    <span id="bbResetOtpExpireLabel">Expires in 5:00</span>' +
                 '    <div class="d-flex" style="gap:8px;">' +
@@ -615,11 +776,11 @@
                 '      <button type="button" class="admin_action_btn" data-acc-tab="forgot">Change Email</button>' +
                 '    </div>' +
                 '  </div>' +
-                '  <div class="form-group"><label for="resetNewPw">New Password</label>' + pwdInputHtml("resetNewPw", "At least 8 characters", "new-password", true) + '</div>' +
-                '  <div class="form-group"><label for="resetConfirmPw">Confirm New Password</label>' + pwdInputHtml("resetConfirmPw", "Repeat new password", "new-password", true) + '</div>' +
+                '  <div class="form-group"><label for="resetNewPw">New Password</label>' + pwdInputHtml("resetNewPw", "At least 8 characters", "new-password", true) + '<div class="bb_field_error" id="errResetNewPw"></div></div>' +
+                '  <div class="form-group"><label for="resetConfirmPw">Confirm New Password</label>' + pwdInputHtml("resetConfirmPw", "Repeat new password", "new-password", true) + '<div class="bb_field_error" id="errResetConfirmPw"></div></div>' +
+                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '  <button type="submit" class="bb_btn_primary w-100" id="bbResetConfirmBtn">Reset Password</button>' +
                 '  <div class="text-center mt-2" style="font-size:13px;"><button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
-                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (currentUser) {
             var initials = (currentUser.full_name || currentUser.email || "U").trim().charAt(0).toUpperCase();
@@ -794,6 +955,7 @@
                 var targetTab = (n.notification_type === "RESERVATION" || n.notification_type === "EVENT_BOOKING") ? "bookings" : "orders";
                 return '' +
                     '<div class="bb_notif_item ' + (n.is_read ? '' : 'is-unread') + '" data-read-notif="' + esc(n.id) + '">' +
+                    '  <button type="button" class="bb_notif_dismiss" data-dismiss-notif="' + esc(n.id) + '" aria-label="Dismiss notification" title="Dismiss">&times;</button>' +
                     '  <div class="d-flex justify-content-between align-items-center mb-1">' +
                     '    <strong>' + (n.is_read ? '' : '<span class="bb_notif_dot" aria-hidden="true"></span>') + esc(n.title) + '</strong>' +
                     '    <small class="text-muted">' + esc(dateTxt) + '</small>' +
@@ -1980,6 +2142,25 @@
             openOverlay("#bbActivityOverlay");
         });
 
+        $(document).on("click", "[data-dismiss-notif]", function (e) {
+            e.stopPropagation();
+            var id = $(this).attr("data-dismiss-notif");
+            if (!id) { return; }
+            apiRequest("DELETE", "/api/v1/notifications/" + id + "/read/")
+                .then(function (data) {
+                    customerNotifications = customerNotifications.filter(function (item) {
+                        return String(item.id) !== String(id);
+                    });
+                    customerUnreadCount = Number((data && data.unread_count) || 0);
+                    updateCustomerNotifBadge();
+                    renderNotificationsDrawer();
+                    showToast("Notification removed.");
+                })
+                .catch(function (err) {
+                    showToast(err.message || "Could not remove notification.");
+                });
+        });
+
         // Show / Hide Password toggle
         $(document).on("click", ".js-toggle-password", function () {
             var $btn = $(this);
@@ -2075,7 +2256,7 @@
             addToCart(itemId, name, priceNum);
         });
 
-        // Buy button on menu cards: add item to MySQL cart and go directly to Checkout
+        // Order button on menu cards: proceed directly to checkout/payment without adding to cart
         $(document).on("click", ".menu_buy_btn", function (e) {
             e.preventDefault();
             var $btn = $(this);
@@ -2087,11 +2268,26 @@
             var name = $btn.attr("data-item") || $.trim($btn.closest(".box").find("h5").text());
             var priceAttr = $btn.attr("data-price") || "";
             var priceNum = Number(String(priceAttr).replace(/[^\d.]/g, "")) || 0;
-            addToCart(itemId, name, priceNum).then(function (cartData) {
-                if (cartData) {
-                    openCheckoutModal();
-                }
-            });
+            if (!currentUser) {
+                pendingAuthAction = {
+                    type: "buy_now",
+                    menuItemId: Number(itemId),
+                    name: name,
+                    price: priceNum
+                };
+                activeAccountTab = "login";
+                renderAccountModal();
+                openOverlay("#bbAccountOverlay");
+                showToast("Please sign in to continue.");
+                return;
+            }
+            directCheckoutItem = {
+                menu_item_id: Number(itemId),
+                name: name,
+                unit_price: priceNum,
+                quantity: 1
+            };
+            openCheckoutModal();
         });
 
         // Cart quantity / remove / clear (MySQL /api/v1/cart/)
@@ -2133,8 +2329,12 @@
         var appliedCouponDiscount = "0.00";
 
         function refreshCheckoutSummary() {
-            var items = (currentCart && currentCart.items) || [];
-            var subtotal = Number(currentCart.subtotal_amount || 0);
+            var items = directCheckoutItem
+                ? [{ quantity: directCheckoutItem.quantity, name: directCheckoutItem.name }]
+                : ((currentCart && currentCart.items) || []);
+            var subtotal = directCheckoutItem
+                ? (Number(directCheckoutItem.unit_price || 0) * Number(directCheckoutItem.quantity || 1))
+                : Number(currentCart.subtotal_amount || 0);
             var discount = Number(appliedCouponDiscount || 0);
             var finalTotal = Math.max(0, subtotal - discount);
             var discLine = appliedCouponCode
@@ -2154,7 +2354,11 @@
             var $list = $("#bbEligibleCouponsList");
             if (!$list.length || !currentUser) { return; }
             $list.html('<span class="text-muted" style="font-size:12px;">Checking available coupons...</span>');
-            apiRequest("GET", "/api/v1/coupons/eligible/")
+            var eligUrl = "/api/v1/coupons/eligible/";
+            if (directCheckoutItem) {
+                eligUrl += "?direct_item_id=" + encodeURIComponent(directCheckoutItem.menu_item_id) + "&direct_qty=" + encodeURIComponent(directCheckoutItem.quantity || 1);
+            }
+            apiRequest("GET", eligUrl)
                 .then(function (data) {
                     var rows = (data && data.results) || [];
                     if (!rows.length) {
@@ -2181,7 +2385,9 @@
         }
 
         function openCheckoutModal() {
-            var items = (currentCart && currentCart.items) || [];
+            var items = directCheckoutItem
+                ? [directCheckoutItem]
+                : ((currentCart && currentCart.items) || []);
             if (!items.length) { return; }
             appliedCouponCode = "";
             appliedCouponDiscount = "0.00";
@@ -2210,7 +2416,12 @@
                 $cfb.removeClass("is-success").addClass("is-error").text("Enter a coupon code.");
                 return;
             }
-            apiRequest("POST", "/api/v1/coupons/apply/", { coupon_code: code })
+            var couponPayload = { coupon_code: code };
+            if (directCheckoutItem) {
+                couponPayload.direct_item_id = directCheckoutItem.menu_item_id;
+                couponPayload.direct_qty = directCheckoutItem.quantity || 1;
+            }
+            apiRequest("POST", "/api/v1/coupons/apply/", couponPayload)
                 .then(function (res) {
                     appliedCouponCode = res.coupon_code;
                     appliedCouponDiscount = res.discount_amount;
@@ -2220,6 +2431,7 @@
                         "Coupon " + appliedCouponCode + " applied (-" + formatINR(appliedCouponDiscount) + ")."
                     );
                     refreshCheckoutSummary();
+                    showToast("Coupon " + appliedCouponCode + " applied.");
                 })
                 .catch(function (err) {
                     appliedCouponCode = "";
@@ -2237,10 +2449,23 @@
             $(this).hide();
             $("#coCouponFeedback").removeClass("is-success is-error").text("Coupon removed.");
             refreshCheckoutSummary();
+            showToast("Coupon removed.");
         });
 
-        // Proceed to Checkout modal
-        $(document).on("click", "#bbOpenCheckoutBtn", openCheckoutModal);
+        // Proceed to Checkout modal (from Cart drawer)
+        resumeCheckoutModal = openCheckoutModal;
+        $(document).on("click", "#bbOpenCheckoutBtn", function () {
+            directCheckoutItem = null;
+            openCheckoutModal();
+        });
+
+        $(document).on("click", "#bbSuccessTrackBtn", function () {
+            activeActivityTab = "orders";
+            fetchCustomerOrders().then(function () {
+                renderActivityDrawer();
+                openOverlay("#bbActivityOverlay");
+            });
+        });
 
         // Switch dynamic payment gateway panels
         var selectedUpiApp = "Google Pay";
@@ -2328,7 +2553,14 @@
                                             ". Track it inside Account &gt; Orders."
                                         );
                                     }
-                                    showToast("Payment verified for " + orderNumber + ".");
+                                    showOrderSuccessModal({
+                                        orderNumber: orderNumber,
+                                        statusLabel: "Payment Successful",
+                                        subtitle: "Payment verified! Our kitchen is preparing your order.",
+                                        totalLabel: formatINR(totalAmount),
+                                        paymentLabel: "Razorpay Test Mode (Paid)",
+                                        txnRef: verifyResp.transaction_ref
+                                    });
                                 })
                                 .catch(function (verErr) {
                                     fetchCustomerOrders().then(function () {
@@ -2426,7 +2658,9 @@
             var tableVal = $("#coTable").val() || "COUNTER_PICKUP";
             var isCounter = tableVal === "COUNTER_PICKUP";
             var method = $("#coMethod").val();
-            var items = (currentCart && currentCart.items) || [];
+            var items = directCheckoutItem
+                ? [directCheckoutItem]
+                : ((currentCart && currentCart.items) || []);
 
             if (!items.length) {
                 $fb.removeClass("is-success").addClass("is-error").text("Your cart is empty.");
@@ -2450,6 +2684,7 @@
                 paymentDetail = "Cash at Counter (" + changeFor + ")";
             }
 
+            var isDirect = Boolean(directCheckoutItem);
             var payload = {
                 service_type: isCounter ? "COUNTER_PICKUP" : "DINE_IN",
                 table_id: isCounter ? null : Number(tableVal),
@@ -2457,13 +2692,23 @@
                 masked_details: paymentDetail,
                 coupon_code: appliedCouponCode || ""
             };
+            if (isDirect) {
+                payload.direct_item = {
+                    menu_item_id: directCheckoutItem.menu_item_id,
+                    quantity: directCheckoutItem.quantity || 1
+                };
+            }
 
             $submitBtn.prop("disabled", true).text(apiMethod === "CASH" ? "Placing Order..." : "Opening Razorpay...");
 
             apiRequest("POST", "/api/v1/orders/", payload)
                 .then(function (order) {
-                    currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
-                    updateCartBadge();
+                    if (isDirect) {
+                        directCheckoutItem = null;
+                    } else {
+                        currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
+                        updateCartBadge();
+                    }
                     fetchCustomerOrders();
 
                     if (Number(order.total_amount || 0) <= 0) {
@@ -2472,7 +2717,14 @@
                             esc(order.table_label || "Counter Pickup") + " &middot; Total ₹0.00 (Fully discounted &amp; settled via " +
                             esc(order.coupon_code_snapshot || "coupon") + "). Track it inside Account &gt; Orders."
                         );
-                        showToast("Order " + order.order_number + " placed (fully discounted & settled).");
+                        showOrderSuccessModal({
+                            orderNumber: order.order_number,
+                            statusLabel: "Settled Free",
+                            subtitle: "Your order has been placed and settled via coupon.",
+                            tableLabel: order.table_label || "Counter Pickup",
+                            totalLabel: "₹0.00",
+                            paymentLabel: "Fully Discounted (" + (order.coupon_code_snapshot || "Coupon") + ")"
+                        });
                         return;
                     }
 
@@ -2482,7 +2734,14 @@
                             esc(order.table_label || "Counter Pickup") + " &middot; Total " + formatINR(order.total_amount) +
                             " via Cash at Counter (Pending counter confirmation). Track it inside Account &gt; Orders."
                         );
-                        showToast("Order " + order.order_number + " placed (pending cash confirmation).");
+                        showOrderSuccessModal({
+                            orderNumber: order.order_number,
+                            statusLabel: "Order Confirmed",
+                            subtitle: "Your order has been placed! Pay at the counter when ready.",
+                            tableLabel: order.table_label || "Counter Pickup",
+                            totalLabel: formatINR(order.total_amount),
+                            paymentLabel: "Cash at Counter (Pending counter confirmation)"
+                        });
                         return;
                     }
 
@@ -2506,6 +2765,12 @@
             renderAccountModal();
         });
 
+        function setFieldErr(id, msg) {
+            var $el = $("#" + id);
+            if (msg) { $el.text(msg).addClass("is-visible"); }
+            else { $el.text("").removeClass("is-visible"); }
+        }
+
         $(document).on("submit", "#bbRegisterForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbAuthFeedback");
@@ -2514,16 +2779,18 @@
             var email = $.trim($("#regEmail").val()).toLowerCase();
             var phone = $.trim($("#regPhone").val());
             var pw = $("#regPass").val() || "";
-            if (!fullName || !email || !phone || !pw) {
-                $fb.removeClass("is-success").addClass("is-error").text("Fill in name, email, phone, and password.");
-                return;
-            }
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-                $fb.removeClass("is-success").addClass("is-error").text("Enter a valid email address.");
-                return;
-            }
-            if (pw.length < 8) {
-                $fb.removeClass("is-success").addClass("is-error").text("Password must be at least 8 characters.");
+            setFieldErr("errRegName", "");
+            setFieldErr("errRegEmail", "");
+            setFieldErr("errRegPhone", "");
+            setFieldErr("errRegPass", "");
+            $fb.removeClass("is-success is-error").text("");
+            var firstErr = "";
+            if (!fullName) { setFieldErr("errRegName", "Enter your full name."); firstErr = firstErr || "Enter your full name."; }
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setFieldErr("errRegEmail", "Enter a valid email address."); firstErr = firstErr || "Enter a valid email address."; }
+            if (!phone || phone.replace(/\D/g, "").length < 10) { setFieldErr("errRegPhone", "Enter a valid 10-digit phone number."); firstErr = firstErr || "Enter a valid 10-digit phone number."; }
+            if (pw.length < 8) { setFieldErr("errRegPass", "Password must be at least 8 characters."); firstErr = firstErr || "Password must be at least 8 characters."; }
+            if (firstErr) {
+                $fb.removeClass("is-success").addClass("is-error").text(firstErr);
                 return;
             }
             var payload = {
@@ -2533,18 +2800,18 @@
                 address: $.trim($("#regAddr").val()) || "Ahmedabad",
                 password: pw
             };
-            $btn.prop("disabled", true).text("Sending code...");
+            $btn.prop("disabled", true).html('<span class="bb_btn_spinner" aria-hidden="true"></span>Sending Verification Code...');
             apiRequest("POST", "/api/v1/auth/register/otp/request/", payload)
                 .then(function (res) {
                     pendingRegDraft = { full_name: fullName, email: email, phone_no: phone, address: payload.address };
                     activeAccountTab = "register_otp";
                     renderAccountModal();
                     startOtpCountdown(res.expires_in_seconds || 300, res.cooldown_seconds || 60);
-                    $(".bb_otp_digit").first().focus();
+                    window.setTimeout(function () { $(".bb_otp_digit").first().focus(); }, 40);
                 })
                 .catch(function (err) {
-                    $btn.prop("disabled", false).text("Continue & Send OTP");
-                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                    $btn.prop("disabled", false).text("Register Account");
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message || "Could not send verification code.");
                 });
         });
 
@@ -2609,23 +2876,22 @@
             var $fb = $("#bbAuthFeedback");
             var $btn = $("#bbOtpVerifyBtn");
             var code = $(".bb_otp_digit").map(function () { return $(this).val(); }).get().join("");
+            setFieldErr("errRegOtp", "");
             if (!/^\d{6}$/.test(code)) {
+                setFieldErr("errRegOtp", "Enter all 6 digits.");
                 $fb.removeClass("is-success").addClass("is-error").text("Enter all 6 digits.");
                 return;
             }
-            $btn.prop("disabled", true).text("Verifying...");
+            $btn.prop("disabled", true).html('<span class="bb_btn_spinner" aria-hidden="true"></span>Verifying...');
             apiRequest("POST", "/api/v1/auth/register/otp/verify/", { otp: code })
                 .then(function (data) {
                     stopOtpTimer();
                     pendingRegDraft = null;
-                    currentUser = data;
-                    activeAccountTab = "profile";
-                    renderAccountModal();
-                    fetchCustomerNotifications();
-                    showToast("Welcome, " + data.full_name + "!");
+                    completeCustomerAuth(data, "Welcome, " + data.full_name + "!");
                 })
                 .catch(function (err) {
                     $btn.prop("disabled", false).text("Verify & Create Account");
+                    setFieldErr("errRegOtp", err.message);
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
                 });
         });
@@ -2646,12 +2912,7 @@
             var payload = { email: email, password: pw };
             apiRequest("POST", "/api/v1/auth/login/", payload)
                 .then(function (data) {
-                    currentUser = data;
-                    activeAccountTab = "profile";
-                    renderAccountModal();
-                    fetchCustomerNotifications();
-                    fetchCart();
-                    showToast("Signed in as " + data.full_name + ".");
+                    completeCustomerAuth(data, "Signed in as " + data.full_name + ".");
                 })
                 .catch(function (err) {
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
@@ -2663,22 +2924,25 @@
             var $fb = $("#bbAuthFeedback");
             var $btn = $("#bbForgotSubmitBtn");
             var email = $.trim($("#forgotEmail").val()).toLowerCase();
+            setFieldErr("errForgotEmail", "");
+            $fb.removeClass("is-success is-error").text("");
             if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                setFieldErr("errForgotEmail", "Enter a valid registered email address.");
                 $fb.removeClass("is-success").addClass("is-error").text("Enter a valid registered email address.");
                 return;
             }
-            $btn.prop("disabled", true).text("Sending code...");
+            $btn.prop("disabled", true).html('<span class="bb_btn_spinner" aria-hidden="true"></span>Sending Reset Code...');
             apiRequest("POST", "/api/v1/auth/password-reset/request/", { email: email })
                 .then(function (res) {
                     pendingResetEmail = email;
                     activeAccountTab = "reset_confirm";
                     renderAccountModal();
                     startOtpCountdown(res.expires_in_seconds || 300, res.cooldown_seconds || 60);
-                    $(".bb_reset_otp_digit").first().focus();
+                    window.setTimeout(function () { $(".bb_reset_otp_digit").first().focus(); }, 40);
                 })
                 .catch(function (err) {
                     $btn.prop("disabled", false).text("Send Reset Code");
-                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message || "Could not send reset code.");
                 });
         });
 
@@ -2704,19 +2968,19 @@
             var code = $(".bb_reset_otp_digit").map(function () { return $(this).val(); }).get().join("");
             var np = $("#resetNewPw").val() || "";
             var cp = $("#resetConfirmPw").val() || "";
-            if (!/^\d{6}$/.test(code)) {
-                $fb.removeClass("is-success").addClass("is-error").text("Enter all 6 digits.");
+            setFieldErr("errResetOtp", "");
+            setFieldErr("errResetNewPw", "");
+            setFieldErr("errResetConfirmPw", "");
+            $fb.removeClass("is-success is-error").text("");
+            var firstErr = "";
+            if (!/^\d{6}$/.test(code)) { setFieldErr("errResetOtp", "Enter all 6 digits."); firstErr = firstErr || "Enter all 6 digits."; }
+            if (np.length < 8) { setFieldErr("errResetNewPw", "New password must be at least 8 characters."); firstErr = firstErr || "New password must be at least 8 characters."; }
+            if (np !== cp) { setFieldErr("errResetConfirmPw", "New passwords do not match."); firstErr = firstErr || "New passwords do not match."; }
+            if (firstErr) {
+                $fb.removeClass("is-success").addClass("is-error").text(firstErr);
                 return;
             }
-            if (np.length < 8) {
-                $fb.removeClass("is-success").addClass("is-error").text("New password must be at least 8 characters.");
-                return;
-            }
-            if (np !== cp) {
-                $fb.removeClass("is-success").addClass("is-error").text("New passwords do not match.");
-                return;
-            }
-            $btn.prop("disabled", true).text("Resetting...");
+            $btn.prop("disabled", true).html('<span class="bb_btn_spinner" aria-hidden="true"></span>Resetting...');
             apiRequest("POST", "/api/v1/auth/password-reset/confirm/", {
                 otp: code,
                 new_password: np,
@@ -2776,14 +3040,33 @@
             apiRequest("POST", "/api/v1/auth/logout/")
                 .then(function () {
                     currentUser = null;
+                    pendingAuthAction = null;
                     activeAccountTab = "login";
-                    renderAccountModal();
+                    updateAuthNavbarState();
+                    closeOverlays();
+                    fetchCart();
+                    fetchCustomerNotifications();
+                    fetchCustomerBookings();
+                    fetchCustomerFeedbackData().then(function () {
+                        renderSavedBookings();
+                    });
                     showToast("Signed out.");
                 })
                 .catch(function (err) {
                     showToast(err.message);
                 });
         });
+
+        // Lightweight customer notification polling (pauses when tab is hidden)
+        window.setInterval(function () {
+            if (currentUser && !document.hidden) {
+                fetchCustomerNotifications().then(function () {
+                    if ($("#bbNotificationsOverlay").hasClass("is-open")) {
+                        renderNotificationsDrawer();
+                    }
+                });
+            }
+        }, 20000);
 
         // Dedicated Admin Login & Logout
         $("#adminLoginForm").on("submit", function (e) {
@@ -2886,6 +3169,7 @@
             $fb.removeClass("is-success is-error");
 
             if (!currentUser) {
+                pendingAuthAction = { type: "booking" };
                 $fb.addClass("is-error").text("Please sign in first to submit a table reservation or event booking.");
                 activeAccountTab = "login";
                 renderAccountModal();
@@ -3039,6 +3323,7 @@
             $fb.removeClass("is-success is-error");
 
             if (!currentUser) {
+                pendingAuthAction = { type: "feedback" };
                 $fb.addClass("is-error").text("Please sign in first to review a completed order.");
                 activeAccountTab = "login";
                 renderAccountModal();
@@ -3491,24 +3776,7 @@
 
         function playAdminNotificationChime() {
             if (!adminSoundEnabled) { return; }
-            try {
-                var AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (!AudioCtx) { return; }
-                var ctx = new AudioCtx();
-                if (ctx.state === "suspended") {
-                    ctx.resume().catch(function () {});
-                }
-                var osc = ctx.createOscillator();
-                var gain = ctx.createGain();
-                osc.type = "sine";
-                osc.frequency.setValueAtTime(880, ctx.currentTime);
-                gain.gain.setValueAtTime(0.08, ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start();
-                osc.stop(ctx.currentTime + 0.3);
-            } catch (e) {}
+            playNotificationChime();
         }
 
         function loadAdminNotifications() {

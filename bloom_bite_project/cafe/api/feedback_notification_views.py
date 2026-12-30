@@ -1,8 +1,10 @@
+from datetime import timedelta
 import uuid
 
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -188,6 +190,24 @@ class CustomerNotificationListView(APIView):
     http_method_names = ["get", "options"]
 
     def get(self, request):
+        cutoff = timezone.now() - timedelta(minutes=2)
+        completed_order_ids = [
+            str(oid)
+            for oid in Order.objects.filter(
+                customer__user=request.user,
+                order_status=Order.Status.COMPLETED,
+            ).values_list("id", flat=True)
+        ]
+        if completed_order_ids:
+            Notification.objects.filter(
+                recipient=request.user,
+                notification_type__in=[Notification.Type.ORDER_STATUS, Notification.Type.PAYMENT],
+                related_object_id__in=completed_order_ids,
+                is_read=True,
+                read_at__isnull=False,
+                read_at__lte=cutoff,
+            ).delete()
+
         base_qs = Notification.objects.filter(recipient=request.user).order_by("-created_at")
         unread_count = base_qs.filter(is_read=False).count()
         items = list(base_qs[:30])
@@ -201,20 +221,33 @@ class CustomerNotificationListView(APIView):
 
 
 class CustomerNotificationReadView(APIView):
-    """Mark a single owned notification as read."""
+    """Mark a single owned notification as read or delete/dismiss it."""
 
     permission_classes = [IsCustomer]
-    http_method_names = ["post", "options"]
+    http_method_names = ["post", "delete", "options"]
 
     def post(self, request, pk):
         notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
         if not notif.is_read:
             notif.is_read = True
-            notif.save(update_fields=["is_read"])
+            notif.read_at = notif.read_at or timezone.now()
+            notif.save(update_fields=["is_read", "read_at"])
         unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
         return Response(
             {
                 "notification": NotificationSerializer(notif).data,
+                "unread_count": unread_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
+        notif.delete()
+        unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        return Response(
+            {
+                "deleted": True,
                 "unread_count": unread_count,
             },
             status=status.HTTP_200_OK,
@@ -228,7 +261,10 @@ class CustomerNotificationReadAllView(APIView):
     http_method_names = ["post", "options"]
 
     def post(self, request):
-        updated = Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+        updated = Notification.objects.filter(recipient=request.user, is_read=False).update(
+            is_read=True,
+            read_at=timezone.now(),
+        )
         return Response(
             {
                 "unread_count": 0,
@@ -258,20 +294,33 @@ class AdminNotificationListView(APIView):
 
 
 class AdminNotificationReadView(APIView):
-    """Mark a single owned admin notification as read."""
+    """Mark a single owned admin notification as read or delete/dismiss it."""
 
     permission_classes = [IsCafeAdmin]
-    http_method_names = ["post", "options"]
+    http_method_names = ["post", "delete", "options"]
 
     def post(self, request, pk):
         notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
         if not notif.is_read:
             notif.is_read = True
-            notif.save(update_fields=["is_read"])
+            notif.read_at = notif.read_at or timezone.now()
+            notif.save(update_fields=["is_read", "read_at"])
         unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
         return Response(
             {
                 "notification": NotificationSerializer(notif).data,
+                "unread_count": unread_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
+        notif.delete()
+        unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        return Response(
+            {
+                "deleted": True,
                 "unread_count": unread_count,
             },
             status=status.HTTP_200_OK,
@@ -285,7 +334,10 @@ class AdminNotificationReadAllView(APIView):
     http_method_names = ["post", "options"]
 
     def post(self, request):
-        updated = Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+        updated = Notification.objects.filter(recipient=request.user, is_read=False).update(
+            is_read=True,
+            read_at=timezone.now(),
+        )
         return Response(
             {
                 "unread_count": 0,

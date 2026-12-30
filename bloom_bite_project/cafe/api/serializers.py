@@ -340,6 +340,11 @@ class OrderSerializer(serializers.ModelSerializer):
         )
 
 
+class DirectOrderItemSerializer(serializers.Serializer):
+    menu_item_id = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1, max_value=50, default=1)
+
+
 class CheckoutSerializer(serializers.Serializer):
     service_type = serializers.ChoiceField(choices=Order.ServiceType.choices, default=Order.ServiceType.DINE_IN)
     table_id = serializers.IntegerField(required=False, allow_null=True)
@@ -347,6 +352,7 @@ class CheckoutSerializer(serializers.Serializer):
     masked_details = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
     coupon_code = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
     notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    direct_item = DirectOrderItemSerializer(required=False, allow_null=True, default=None)
 
     def validate(self, attrs):
         service_type = attrs.get("service_type")

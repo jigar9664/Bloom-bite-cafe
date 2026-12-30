@@ -277,7 +277,7 @@ class CustomerReservationListCreateView(APIView):
                     available, _ = _find_available_tables(booking_date, start_time, end_time, guest_count)
                     if not available:
                         raise ConflictError(
-                            detail=f"No table available for {guest_count} guests on {booking_date} at {start_time.strftime('%H:%M')} (including 15-minute buffer).",
+                            detail=f"All matching tables are currently booked for {booking_date} at {start_time.strftime('%H:%M')}. Please wait for the next available slot (15-minute turnaround) or choose another time.",
                             code="booking_conflict",
                         )
                     target_table = available[0]
@@ -408,7 +408,7 @@ class CustomerEventBookingListCreateView(APIView):
                         available, _ = _find_available_tables(event_date, start_time, end_time, guest_count)
                         if not available:
                             raise ConflictError(
-                                detail=f"No table available for {package.name} ({guest_count} guests) on {event_date} at {start_time.strftime('%H:%M')}.",
+                                detail=f"All matching tables are currently booked for {package.name} ({guest_count} guests) on {event_date} at {start_time.strftime('%H:%M')}. Please wait for the next available slot or choose another time.",
                                 code="booking_conflict",
                             )
                         target_table = available[0]

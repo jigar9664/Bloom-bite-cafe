@@ -257,6 +257,14 @@ class Order(models.Model):
     )
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     notes = models.CharField(max_length=255, blank=True)
+    coupon = models.ForeignKey(
+        "Coupon",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
+    coupon_code_snapshot = models.CharField(max_length=32, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -318,6 +326,22 @@ class OrderItem(models.Model):
         related_name="order_items",
     )
     item_name_snapshot = models.CharField(max_length=120)
+    base_price_snapshot = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    markup_percentage_snapshot = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    markup_amount_snapshot = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
     unit_price_snapshot = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -817,3 +841,180 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.notification_type}: {self.title}"
+
+
+class MarkupRule(models.Model):
+    """Percentage markup rule with priority Item-wise > Category-wise > Global (never stacked)."""
+
+    class Scope(models.TextChoices):
+        GLOBAL = "GLOBAL", "Global"
+        CATEGORY = "CATEGORY", "Category-wise"
+        ITEM = "ITEM", "Item-wise"
+
+    name = models.CharField(max_length=100)
+    scope = models.CharField(max_length=20, choices=Scope.choices, db_index=True)
+    category = models.ForeignKey(
+        MenuCategory,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="markup_rules",
+    )
+    menu_item = models.ForeignKey(
+        MenuItem,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="markup_rules",
+    )
+    percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00")), MaxValueValidator(Decimal("200.00"))],
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "cafe_markup_rule"
+        ordering = ["-updated_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(percentage__gte=Decimal("0.00")) & Q(percentage__lte=Decimal("200.00")),
+                name="chk_markup_pct_range",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (Q(scope="GLOBAL") & Q(category__isnull=True) & Q(menu_item__isnull=True))
+                    | (Q(scope="CATEGORY") & Q(category__isnull=False) & Q(menu_item__isnull=True))
+                    | (Q(scope="ITEM") & Q(menu_item__isnull=False) & Q(category__isnull=True))
+                ),
+                name="chk_markup_scope_target",
+            ),
+        ]
+
+    def clean(self):
+        if self.scope == self.Scope.GLOBAL:
+            if self.category_id or self.menu_item_id:
+                raise ValidationError("Global markup rule cannot target a category or menu item.")
+        elif self.scope == self.Scope.CATEGORY:
+            if not self.category_id or self.menu_item_id:
+                raise ValidationError({"category": "Category-wise markup requires a category and no menu item."})
+        elif self.scope == self.Scope.ITEM:
+            if not self.menu_item_id or self.category_id:
+                raise ValidationError({"menu_item": "Item-wise markup requires a menu item and no category."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.scope}: +{self.percentage}%)"
+
+
+class Coupon(models.Model):
+    """Promotional coupon supporting percentage or fixed discounts across items/categories/all."""
+
+    class DiscountType(models.TextChoices):
+        PERCENT = "PERCENT", "Percentage"
+        FIXED = "FIXED", "Fixed Amount"
+
+    class Scope(models.TextChoices):
+        ALL = "ALL", "All Items"
+        CATEGORY = "CATEGORY", "Selected Categories"
+        ITEM = "ITEM", "Selected Items"
+
+    code = models.CharField(max_length=32, unique=True)
+    description = models.CharField(max_length=200, blank=True)
+    discount_type = models.CharField(max_length=20, choices=DiscountType.choices)
+    discount_value = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    min_order_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    max_discount_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    scope = models.CharField(max_length=20, choices=Scope.choices, default=Scope.ALL)
+    categories = models.ManyToManyField(MenuCategory, blank=True, related_name="coupons")
+    items = models.ManyToManyField(MenuItem, blank=True, related_name="coupons")
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField()
+    total_usage_limit = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    per_customer_limit = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)])
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "cafe_coupon"
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(discount_value__gt=Decimal("0.00")),
+                name="chk_coupon_val_gt_0",
+            ),
+            models.CheckConstraint(
+                condition=Q(min_order_amount__gte=Decimal("0.00")),
+                name="chk_coupon_min_order_gte_0",
+            ),
+            models.CheckConstraint(
+                condition=Q(per_customer_limit__gte=1),
+                name="chk_coupon_per_cust_gte_1",
+            ),
+        ]
+
+    def clean(self):
+        if self.code:
+            self.code = self.code.strip().upper()
+        if self.discount_type == self.DiscountType.PERCENT and self.discount_value and self.discount_value > Decimal("100.00"):
+            raise ValidationError({"discount_value": "Percentage discount cannot exceed 100%."})
+        if self.valid_from and self.valid_until and self.valid_until <= self.valid_from:
+            raise ValidationError({"valid_until": "Expiry date/time must be after valid_from."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.code} ({self.discount_type}: {self.discount_value})"
+
+
+class CouponRedemption(models.Model):
+    """Atomic coupon redemption record linked 1-to-1 with an Order."""
+
+    class Status(models.TextChoices):
+        APPLIED = "APPLIED", "Applied"
+        RELEASED = "RELEASED", "Released"
+
+    coupon = models.ForeignKey(Coupon, on_delete=models.PROTECT, related_name="redemptions")
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="coupon_redemptions")
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name="coupon_redemption")
+    discount_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.APPLIED, db_index=True)
+    redeemed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "cafe_coupon_redemption"
+        ordering = ["-redeemed_at"]
+        indexes = [
+            models.Index(fields=["coupon", "customer", "status"], name="idx_redemp_coup_cust_stat"),
+        ]
+
+    def __str__(self):
+        return f"{self.coupon.code} -> {self.order.order_number} ({self.status})"

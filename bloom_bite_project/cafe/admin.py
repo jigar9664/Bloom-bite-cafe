@@ -5,10 +5,13 @@ from .models import (
     CafeTable,
     Cart,
     CartItem,
+    Coupon,
+    CouponRedemption,
     Customer,
     EventBooking,
     EventPackage,
     Feedback,
+    MarkupRule,
     MenuCategory,
     MenuItem,
     Notification,
@@ -50,6 +53,25 @@ class MenuItemAdmin(admin.ModelAdmin):
 class CafeTableAdmin(admin.ModelAdmin):
     list_display = ("table_label", "capacity", "is_active")
     list_filter = ("is_active",)
+
+
+@admin.register(MarkupRule)
+class MarkupRuleAdmin(admin.ModelAdmin):
+    list_display = ("name", "scope", "category", "menu_item", "percentage", "is_active", "updated_at")
+    list_filter = ("scope", "is_active")
+
+
+@admin.register(Coupon)
+class CouponAdmin(admin.ModelAdmin):
+    list_display = ("code", "discount_type", "discount_value", "scope", "is_active", "valid_from", "valid_until")
+    list_filter = ("discount_type", "scope", "is_active")
+    search_fields = ("code", "description")
+
+
+@admin.register(CouponRedemption)
+class CouponRedemptionAdmin(admin.ModelAdmin):
+    list_display = ("coupon", "customer", "order", "discount_amount", "status", "redeemed_at")
+    list_filter = ("status",)
 
 
 class CartItemInline(admin.TabularInline):

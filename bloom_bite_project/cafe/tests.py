@@ -1989,21 +1989,33 @@ class Phase10FeedbackAndNotificationTests(TransactionTestCase):
             409,
         )
 
-        # Public feedback masks PII and shows "Aarav P."
+        # New feedback requires admin moderation before public display (0 public initially)
+        pub_before = self.client_b.get(reverse("api_v1:feedback_public"))
+        self.assertEqual(pub_before.status_code, 200)
+        self.assertEqual(len(pub_before.json()), 0)
+
+        # Customer cannot access admin feedback endpoints (403)
+        self.assertEqual(self.client_b.get(reverse("api_v1:admin_feedback")).status_code, 403)
+
+        # Admin filters and publishes feedback -> public feedback masks PII ("Aarav P.")
+        adm_list = self.adm_client.get(reverse("api_v1:admin_feedback") + "?search=brownie&rating=5&published=false")
+        self.assertEqual(adm_list.status_code, 200)
+        self.assertEqual(len(adm_list.json()["results"]), 1)
+
+        pub_action = self.adm_client.patch(
+            reverse("api_v1:admin_feedback_detail", args=[fb_id]),
+            data={"is_published": True},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(pub_action.status_code, 200)
+
         pub_resp = self.client_b.get(reverse("api_v1:feedback_public"))
         self.assertEqual(pub_resp.status_code, 200)
         self.assertEqual(len(pub_resp.json()), 1)
         self.assertEqual(pub_resp.json()[0]["author_display_name"], "Aarav P.")
         self.assertNotIn("p10a@example.com", str(pub_resp.json()))
         self.assertNotIn("9411111111", str(pub_resp.json()))
-
-        # Customer cannot access admin feedback endpoints (403)
-        self.assertEqual(self.client_b.get(reverse("api_v1:admin_feedback")).status_code, 403)
-
-        # Admin filters and hides feedback -> hidden from public endpoint
-        adm_list = self.adm_client.get(reverse("api_v1:admin_feedback") + "?search=brownie&rating=5&published=true")
-        self.assertEqual(adm_list.status_code, 200)
-        self.assertEqual(len(adm_list.json()["results"]), 1)
 
         hide_resp = self.adm_client.patch(
             reverse("api_v1:admin_feedback_detail", args=[fb_id]),
@@ -2051,3 +2063,168 @@ class Phase10FeedbackAndNotificationTests(TransactionTestCase):
         self.assertEqual(r_all.json()["unread_count"], 0)
         n2.refresh_from_db()
         self.assertTrue(n2.is_read)
+
+
+class Phase11AdminDashboardAndReportsTests(TransactionTestCase):
+    """Phase 11 real MySQL dashboard KPIs, customers pagination, IST reports, financial accuracy & CSV export."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+        UserModel = get_user_model()
+        self.user_a = UserModel.objects.create_user(username="p11_a", email="p11a@example.com", password="Password123!")
+        self.cust_a = Customer.objects.create(
+            user=self.user_a, customer_code="P11-CUST-A", full_name="Aarav Patel", phone_no="9511111111"
+        )
+        self.user_b = UserModel.objects.create_user(
+            username="p11_b", email="p11b@example.com", password="Password123!", is_active=False
+        )
+        self.cust_b = Customer.objects.create(
+            user=self.user_b, customer_code="P11-CUST-B", full_name="Meera Shah", phone_no="9522222222"
+        )
+        self.admin_user = UserModel.objects.create_user(
+            username="p11_adm", email="p11adm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=self.admin_user, employee_code="EMP-P11-1", role_title="Manager", phone_no="9599999999", is_active=True
+        )
+
+        item = MenuItem.objects.first()
+        # 1. Paid UPI order (₹360.00)
+        self.ord_paid = Order.objects.create(
+            order_number="ORD-P11-PAID",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.COMPLETED,
+            subtotal_amount=Decimal("360.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("360.00"),
+        )
+        OrderItem.objects.create(
+            order=self.ord_paid,
+            menu_item=item,
+            item_name_snapshot=item.name,
+            unit_price_snapshot=Decimal("180.00"),
+            quantity=2,
+            line_total=Decimal("360.00"),
+        )
+        Payment.objects.create(
+            order=self.ord_paid,
+            customer=self.cust_a,
+            payment_method=Payment.Method.UPI,
+            payment_status=Payment.Status.PAID,
+            transaction_ref="pay_p11_001",
+            amount=Decimal("360.00"),
+        )
+
+        # 2. Pending Cash order (₹180.00) - must NOT count in collected revenue
+        self.ord_pend = Order.objects.create(
+            order_number="ORD-P11-PEND",
+            customer=self.cust_a,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.PREPARING,
+            subtotal_amount=Decimal("180.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("180.00"),
+        )
+        Payment.objects.create(
+            order=self.ord_pend,
+            customer=self.cust_a,
+            payment_method=Payment.Method.CASH,
+            payment_status=Payment.Status.PENDING,
+            amount=Decimal("180.00"),
+        )
+
+        # 3. Refunded Card order (₹200.00) - counted in refunded_total, NOT collected revenue
+        self.ord_ref = Order.objects.create(
+            order_number="ORD-P11-REF",
+            customer=self.cust_b,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            order_status=Order.Status.CANCELLED,
+            subtotal_amount=Decimal("200.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("200.00"),
+        )
+        Payment.objects.create(
+            order=self.ord_ref,
+            customer=self.cust_b,
+            payment_method=Payment.Method.CARD,
+            payment_status=Payment.Status.REFUNDED,
+            transaction_ref="pay_p11_ref",
+            amount=Decimal("200.00"),
+        )
+
+        # 4. Upcoming EventBooking (₹7,999.00) - must NOT count in collected revenue
+        from datetime import time, timedelta
+        from django.utils import timezone
+        pkg = EventPackage.objects.get(is_full_lounge=True)
+        EventBooking.objects.create(
+            booking_code="EVT-P11-1",
+            customer=self.cust_a,
+            package=pkg,
+            package_price_snapshot=pkg.price,
+            event_type="Private Lounge Event",
+            event_date=timezone.localdate() + timedelta(days=3),
+            start_time=time(16, 0),
+            duration_minutes=180,
+            end_time=time(19, 0),
+            guest_count=20,
+            booking_status=EventBooking.Status.CONFIRMED,
+        )
+
+        self.cust_client = Client()
+        self.adm_client = Client()
+        self.cust_client.force_login(self.user_a)
+        self.adm_client.force_login(self.admin_user)
+
+    def test_dashboard_customers_reports_and_csv_export(self):
+        # Non-admin customer blocked (403)
+        self.assertEqual(self.cust_client.get(reverse("api_v1:admin_dashboard")).status_code, 403)
+        self.assertEqual(self.cust_client.get(reverse("api_v1:admin_customers")).status_code, 403)
+        self.assertEqual(self.cust_client.get(reverse("api_v1:admin_reports")).status_code, 403)
+        self.assertEqual(self.cust_client.get(reverse("api_v1:admin_report_export")).status_code, 403)
+
+        # Dashboard KPIs: revenue is strictly PAID (360.00), excludes pending (180), refunded (200), event (7999)
+        dash = self.adm_client.get(reverse("api_v1:admin_dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        d = dash.json()
+        self.assertEqual(d["today_revenue"], "360.00")
+        self.assertEqual(d["total_revenue"], "360.00")
+        self.assertEqual(d["refunded_total"], "200.00")
+        self.assertEqual(d["pending_payments_count"], 1)
+        self.assertEqual(d["pending_payments_amount"], "180.00")
+        self.assertEqual(d["total_orders"], 3)
+        self.assertEqual(d["pending_orders"], 1)
+        self.assertEqual(d["upcoming_bookings"], 1)
+        self.assertEqual(d["total_customers"], 2)
+
+        # Customers search, status filter, and pagination
+        cust_resp = self.adm_client.get(reverse("api_v1:admin_customers") + "?search=Aarav&status=active&page=1&page_size=5")
+        self.assertEqual(cust_resp.status_code, 200)
+        c_data = cust_resp.json()
+        self.assertEqual(c_data["count"], 1)
+        self.assertEqual(c_data["results"][0]["paid_spend"], "360.00")
+        self.assertEqual(c_data["results"][0]["orders_count"], 2)
+
+        # Reports daily/weekly/custom + invalid custom range (400)
+        self.assertEqual(
+            self.adm_client.get(reverse("api_v1:admin_reports") + "?period=custom&start_date=2026-12-10&end_date=2026-12-01").status_code,
+            400,
+        )
+        rep = self.adm_client.get(reverse("api_v1:admin_reports") + "?period=daily")
+        self.assertEqual(rep.status_code, 200)
+        r_data = rep.json()
+        self.assertEqual(r_data["summary"]["collected_revenue"], "360.00")
+        self.assertEqual(r_data["summary"]["refunded_amount"], "200.00")
+        self.assertEqual(r_data["summary"]["pending_payments_amount"], "180.00")
+        self.assertEqual(len(r_data["popular_items"]), 1)
+        self.assertEqual(r_data["popular_items"][0]["quantity_sold"], 2)
+
+        # CSV export excludes customer PII (email, phone)
+        csv_resp = self.adm_client.get(reverse("api_v1:admin_report_export") + "?period=daily")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("text/csv", csv_resp["Content-Type"])
+        csv_text = csv_resp.content.decode("utf-8")
+        self.assertIn("ORD-P11-PAID", csv_text)
+        self.assertIn("P11-CUST-A", csv_text)
+        self.assertNotIn("p11a@example.com", csv_text)
+        self.assertNotIn("9511111111", csv_text)

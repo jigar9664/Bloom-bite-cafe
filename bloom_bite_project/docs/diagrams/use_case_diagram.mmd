@@ -8,7 +8,7 @@ flowchart LR
         UC1["Browse Menu & Search (INR)"]
         UC2["Check Table & Slot Availability"]
         UC3["View Published Reviews & FAQ"]
-        UC4["Register / Sign In"]
+        UC4["Register via Email OTP / Sign In / Reset Password OTP"]
     end
 
     subgraph CustomerFlows["Authenticated Customer Flows"]
@@ -18,16 +18,16 @@ flowchart LR
         UC8["Pay via Razorpay Test Mode / Cash"]
         UC9["Book Table Reservation / Event"]
         UC10["Cancel Booking (2h / 24h Notice)"]
-        UC11["Submit Order Feedback & Read Alerts"]
+        UC11["My Activity, Reorder, Receipt, Feedback & Alerts"]
     end
 
     subgraph AdminFlows["Admin Portal Flows"]
         UC12["View Dashboard KPIs & 7-Day Chart"]
-        UC13["Manage Menu, Images & Categories"]
+        UC13["Manage Menu, Availability Toggle & Images"]
         UC14["Configure Markups & Coupons"]
-        UC15["Update Order Status & Confirm Cash"]
+        UC15["Live Order Queue, Status Actions & Confirm Cash"]
         UC16["Approve/Cancel Reservations & Events"]
-        UC17["Moderate Feedback & Export Reports (CSV/Print)"]
+        UC17["Moderate Feedback, Alerts & Export Reports (CSV/Print)"]
     end
 
     Guest --> UC1

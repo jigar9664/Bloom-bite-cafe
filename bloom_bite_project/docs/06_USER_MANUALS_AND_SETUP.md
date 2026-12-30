@@ -4,7 +4,7 @@
 
 ### Customer User Manual
 1. **Browse & Search Menu:** Visit `/` or `/menu/`, filter by category (*Coffee*, *Cold Coffee*, *Tea & Beverages*, *Cafe Snacks*, *Desserts & Bakery*), or search by keyword. Prices are shown in `₹` (INR).
-2. **Account Registration & Login:** Click the Account icon (top-right navbar), choose **Register** or **Login**, and manage your profile, password, order history, bookings, and alerts.
+2. **Account Registration, OTP & My Activity:** Click the Account icon (top-right navbar) to register via 6-digit Gmail OTP, sign in, reset a forgotten password via OTP, or manage your profile. Click **My Activity** for order tracking timelines, **Reorder**, downloadable receipts, and bookings, and the **Notifications** bell for alerts (auto-marked read on view).
 3. **Order & Checkout:** Click **Order** (or the cart icon) on any available item, adjust quantities, optionally apply a coupon code, select **Table 1–6 (Dine-in)** or **Counter Pickup**, and pay via **Cash at Counter** or **Razorpay Test Mode**.
 4. **Book a Table or Event (`/book/`):** Select date, time (`8:00 AM–10:30 PM IST`), guest count, or an event package (`Classic Cafe Table`, `Celebration Setup`, `Group Coffee Bar`, `Full Lounge Booking`), and submit. Use **Get Directions** for Google Maps directions.
 5. **Feedback:** Once an order reaches `COMPLETED`, submit one 1–5 star review inside **Account > Orders**.
@@ -13,8 +13,9 @@
 1. **Sign In:** Navigate to `/portal/login/` and sign in with an active `Admin` staff account (created via `python manage.py create_cafe_admin`).
 2. **Dashboard (`/portal/`):** Monitor Today's Revenue, Collected Revenue, Pending Payments, Refunds, Coupon Discounts, Markup Snapshot, 7-day sales chart, Recent Orders, and Upcoming Bookings.
 3. **Manage Operations:**
-   - **Orders & Payments:** Advance orders (`PREPARING` → `READY` → `COMPLETED`), confirm pending **Cash** payments (`PAID`), or record refunds.
-   - **Menu, Markups & Coupons:** Add/edit items/categories, set `GLOBAL`/`CATEGORY`/`ITEM` markup percentages, and create/toggle coupons.
+   - **Orders & Payments:** Use the live order queue quick-action buttons (`Preparing` → `Mark Ready` → `Complete` / `Cancel`), monitor the admin notification bell, confirm pending **Cash** payments (`PAID`), or record refunds.
+   - **Menu, Availability, Markups & Coupons:** Add/edit items/categories, toggle Available/Sold Out, set `GLOBAL`/`CATEGORY`/`ITEM` markup percentages, and create/toggle coupons.
+   - **Email Queue:** Flush or recover pending/stale transactional emails with `python manage.py process_email_queue --limit 50`.
    - **Bookings & Feedback:** Confirm/cancel reservations & events; publish/hide customer reviews.
    - **Reports (`/portal/reports/`):** Filter by `daily`, `weekly`, `monthly`, or `custom` IST dates across 9 report tabs, search/sort, **Print Report**, or **Export CSV**.
 
@@ -39,8 +40,10 @@ Full step-by-step instructions are maintained in:
    - Live Cloudinary upload/replace/removal currently fails with `AuthorizationRequired: Invalid cloud_name Cafe` until `.env` is updated with a valid Cloudinary Dashboard Cloud Name. Local static image fallbacks remain active.
 3. **Pillow `13.0.0` Advisory (`CVE-2026-137940`):**
    - No upstream patched release is available on PyPI at audit time. `PIL.ImageMath` is not used anywhere in the codebase, and uploads are restricted to authenticated admins with `5 MB`, `4096x4096`, `16 MP`, and `Image.verify()` checks.
-4. **Lighthouse CLI Not Installed:**
-   - Composite Lighthouse scores were not generated via `lighthouse` CLI; Core Web Vitals (`LCP`, `CLS`, `INP`), `FPS`, and DOM accessibility were measured directly in Playwright Chromium.
+4. **At-Least-Once Transactional SMTP Delivery:**
+   - Workers claim `OutboundEmail` rows with a 5-minute `PROCESSING` lease under `select_for_update()`. If the SMTP server accepts a message and the Python process crashes before committing `status=SENT`, the lease expires after 5 minutes and a retry can send one duplicate email. Completed orders, payments, and bookings are never rolled back.
+5. **Lighthouse CLI Not Installed:**
+   - Composite Lighthouse scores were not generated via `lighthouse` CLI; Core Web Vitals (`LCP`, `CLS`, `INP`), `FPS`, and DOM accessibility were measured directly in Playwright Chromium across 5 viewports (`375px`–`1920px`).
 
 ### Future Enhancements
 - Configure a valid Cloudinary Cloud Name in `.env` for live CDN image uploads and verify domestic Indian test card & interactive UPI flows in Razorpay Test Mode.
@@ -48,4 +51,4 @@ Full step-by-step instructions are maintained in:
 - Add kitchen display screen (KDS) auto-refresh via WebSockets/SSE and print-ready thermal receipt formatting.
 
 ### Conclusion
-The Bloom & Bite Café Management Web Application successfully delivers a secure, responsive, localhost-ready Django + MySQL system covering in-cafe ordering, backend-verified pricing/markups/coupons, Razorpay Test Mode checkout, conflict-safe table and event bookings, moderated feedback, notifications, and snapshot-accurate business reporting, backed by 47 passing automated tests and verified backup/recovery procedures.
+The Bloom & Bite Café Management Web Application successfully delivers a secure, responsive, localhost-ready Django + MySQL system covering in-cafe ordering, backend-verified pricing/markups/coupons, Razorpay Test Mode checkout, conflict-safe table and event bookings, moderated feedback, notifications, and snapshot-accurate business reporting, backed by 58 passing automated tests, 39 Playwright E2E checks, and verified backup/recovery procedures.

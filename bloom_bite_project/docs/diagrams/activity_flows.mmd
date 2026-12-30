@@ -13,7 +13,8 @@ flowchart TD
     RzpInit --> RzpModal[Customer Completes Razorpay Test Checkout]
     RzpModal -- Success --> RzpVerify[Verify HMAC Signature + Gateway Captured Status -> PAID]
     RzpModal -- Cancelled / Failed --> RzpFail[Mark FAILED; Allow Retry or Reconcile]
-    CreateFreeOrder --> Notify[Create Order/Payment Notification]
+    CreateFreeOrder --> Notify[Create In-App Notification & Enqueue OutboundEmail on_commit]
     AdminConfirm --> Notify
     RzpVerify --> Notify
-    Notify --> End([Order Fulfilled & Eligible for Feedback when COMPLETED])
+    Notify --> EmailQueue[Worker Claims PROCESSING Lease via select_for_update -> Gmail SMTP]
+    EmailQueue --> End([Order Fulfilled & Eligible for Feedback when COMPLETED])

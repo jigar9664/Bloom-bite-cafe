@@ -128,10 +128,34 @@ classDiagram
         +string notification_type
         +bool is_read
     }
+    class PendingRegistration {
+        +string email
+        +string session_token_hash
+        +string otp_hash
+        +datetime expires_at
+        +int attempts
+        +bool is_consumed
+    }
+    class PasswordResetToken {
+        +string token_hash
+        +string otp_hash
+        +datetime expires_at
+        +int attempts
+        +bool is_used
+    }
+    class OutboundEmail {
+        +string recipient_email
+        +string email_type
+        +string dedupe_key
+        +string status
+        +int attempts
+        +datetime next_retry_at
+    }
 
     User "1" --> "0..1" Admin
     User "1" --> "0..1" Customer
     User "1" --> "0..*" Notification
+    User "1" --> "0..*" PasswordResetToken
     MenuCategory "1" --> "0..*" MenuItem
     Customer "1" --> "0..1" Cart
     Cart "1" --> "0..*" CartItem

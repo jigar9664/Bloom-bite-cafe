@@ -17,6 +17,9 @@ erDiagram
     AUTH_USER ||--o| CAFE_ADMIN : "has admin_profile"
     AUTH_USER ||--o| CAFE_CUSTOMER : "has customer_profile"
     AUTH_USER ||--o{ CAFE_NOTIFICATION : "receives"
+    AUTH_USER ||--o{ CAFE_PASSWORD_RESET_TOKEN : "resets password via OTP"
+    CAFE_PENDING_REGISTRATION ||--o{ CAFE_CUSTOMER : "promotes on OTP verify"
+    CAFE_OUTBOUND_EMAIL ||--o{ AUTH_USER : "delivers transactional SMTP"
 
     CAFE_MENU_CATEGORY ||--o{ CAFE_MENU_ITEM : "contains"
     CAFE_MENU_CATEGORY ||--o{ CAFE_MARKUP_RULE : "category markup"
@@ -228,10 +231,11 @@ flowchart TD
     RzpInit --> RzpModal[Customer Completes Razorpay Test Checkout]
     RzpModal -- Success --> RzpVerify[Verify HMAC Signature + Gateway Captured Status -> PAID]
     RzpModal -- Cancelled / Failed --> RzpFail[Mark FAILED; Allow Retry or Reconcile]
-    CreateFreeOrder --> Notify[Create Order/Payment Notification]
+    CreateFreeOrder --> Notify[Create In-App Notification & Enqueue OutboundEmail on_commit]
     AdminConfirm --> Notify
     RzpVerify --> Notify
-    Notify --> End([Order Fulfilled & Eligible for Feedback when COMPLETED])
+    Notify --> EmailQueue[Worker Claims PROCESSING Lease via select_for_update -> Gmail SMTP]
+    EmailQueue --> End([Order Fulfilled & Eligible for Feedback when COMPLETED])
 ```
 
 ### 10.2 Authentication, Ordering & Razorpay Sequence

@@ -9,14 +9,18 @@ All endpoints use same-origin Django `SessionAuthentication` + CSRF (`X-CSRFToke
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/health/` | `AllowAny` | `anon` | Returns `{"status": "ok"}` |
 | `GET` | `/api/v1/auth/csrf/` | `AllowAny` | `anon` | Issues `csrftoken` cookie |
-| `POST` | `/api/v1/auth/register/` | `AllowAny` | `10/hour` | Customer registration + session login |
+| `POST` | `/api/v1/auth/register/` | `AllowAny` | `10/hour` | Legacy/direct registration (returns `403` when OTP registration is enforced) |
+| `POST` | `/api/v1/auth/register/otp/request/` | `AllowAny` | `5/min` | Validate registration fields & send 6-digit Gmail OTP (`PendingRegistration`) |
+| `POST` | `/api/v1/auth/register/otp/resend/` | `AllowAny` | `5/min` | Resend registration OTP (60s cooldown, preserves cumulative attempt count) |
+| `POST` | `/api/v1/auth/register/otp/verify/` | `AllowAny` | `10/min` | Verify 6-digit OTP, atomically create `User` + `Customer`, login & enqueue welcome email |
 | `POST` | `/api/v1/auth/login/` | `AllowAny` | 5-fail lockout | Customer email/password login |
 | `POST` | `/api/v1/auth/admin/login/` | `AllowAny` | 5-fail lockout | Staff + active `Admin` login |
 | `POST` | `/api/v1/auth/logout/` | `IsAuthenticated` | `user` | Session flush & logout |
 | `GET/PATCH` | `/api/v1/auth/me/` | `IsAuthenticated` | `user` | Customer profile view/update |
 | `POST` | `/api/v1/auth/password-change/` | `IsAuthenticated` | `user` | Password update + session cycle |
-| `POST` | `/api/v1/auth/password-reset/request/` | `AllowAny` | `5/hour` | Single-use 15-min reset link (returns `503` if SMTP not configured) |
-| `POST` | `/api/v1/auth/password-reset/confirm/` | `AllowAny` | `5/hour` | Consume single-use SHA-256 reset token to update password |
+| `POST` | `/api/v1/auth/password-reset/request/` | `AllowAny` | `5/hour` | Send 6-digit password-reset OTP (`503` if SMTP not configured; generic response prevents enumeration) |
+| `POST` | `/api/v1/auth/password-reset/resend/` | `AllowAny` | `5/hour` | Resend password-reset OTP (60s cooldown, preserves cumulative attempt count) |
+| `POST` | `/api/v1/auth/password-reset/confirm/` | `AllowAny` | `5/hour` | Verify 6-digit OTP, update password, invalidate active sessions & send confirmation email |
 
 ### Menu, Images, Markups & Coupons
 | Method | Endpoint | Permission | Purpose |
@@ -65,8 +69,8 @@ All endpoints use same-origin Django `SessionAuthentication` + CSRF (`X-CSRFToke
 | `GET` | `/api/v1/feedback/public/` | `AllowAny` | Published reviews with masked customer names |
 | `GET/POST` | `/api/v1/feedback/` & `eligible-orders/` | `IsCustomer` | 1 review per owned `COMPLETED` order |
 | `GET/PATCH` | `/api/v1/admin/feedback/` & `<pk>/` | `IsCafeAdmin` | Moderate (`is_published`) feedback |
-| `GET/POST` | `/api/v1/notifications/` & `read-all/` | `IsCustomer` | Read/mark customer notifications |
-| `GET/POST` | `/api/v1/admin/notifications/` & `read-all/` | `IsCafeAdmin` | Read/mark admin live business alerts |
+| `GET/POST` | `/api/v1/notifications/`, `<pk>/read/`, `read-all/` | `IsCustomer` | Read/mark customer notifications |
+| `GET/POST` | `/api/v1/admin/notifications/`, `<pk>/read/`, `read-all/` | `IsCafeAdmin` | Read/mark admin live business alerts |
 | `GET` | `/api/v1/admin/dashboard/` | `IsCafeAdmin` | Real-time MySQL KPIs & 7-day IST trend |
 | `GET` | `/api/v1/admin/customers/` | `IsCafeAdmin` | Paginated customer directory |
 | `GET` | `/api/v1/admin/reports/` & `export/` | `IsCafeAdmin` | 9 business reports, CSV export (`_csv_safe`, no PII) |
@@ -80,3 +84,7 @@ All endpoints use same-origin Django `SessionAuthentication` + CSRF (`X-CSRFToke
 4. **Pricing & Payment Integrity:** All prices, non-stacking markups (`Item > Category > Global`), coupon discounts, and `₹0.00` zero-value settlements are computed server-side in `Decimal`. Live Razorpay keys (`rzp_live_*`) are explicitly rejected.
 5. **Booking Business Rules:** Operating hours `8:00 AM–10:30 PM IST`, 6 tables (`2, 2, 4, 4, 6, 8`), 15-minute turnaround buffer, full-lounge events block overlapping table reservations, 2h reservation / 24h event cancellation notice.
 6. **CSV & File Upload Safety:** `_csv_safe` prefixes leading `=`, `+`, `-`, `@`, `\t`, `\r` with `'`; image uploads enforce `5 MB`, `4096x4096`, `16 MP`, and `Image.verify()`.
+7. **SMTP, OTP & Email Queue Security:**
+   - 6-digit registration and password-reset OTPs are stored exclusively as keyed HMAC/SHA-256 hashes (never plaintext), expire in 5 minutes, enforce a 60-second resend cooldown, and preserve cumulative attempt limits (`max 5`) across resends.
+   - Registration OTP verification is bound to an HTTP-only/session token (`PendingRegistration.session_token_hash`), and password reset invalidates all active sessions (`user` session cleanup) without auto-logging in.
+   - Transactional emails (`OutboundEmail`) are enqueued via `transaction.on_commit()` with unique `dedupe_key`s and claimed by workers under `select_for_update()` with a 5-minute `PROCESSING` lease so simultaneous workers cannot send duplicates and crashed jobs recover cleanly. SMTP errors never roll back completed orders, payments, or bookings.

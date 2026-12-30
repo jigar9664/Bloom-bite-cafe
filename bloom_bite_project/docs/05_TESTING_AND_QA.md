@@ -1,7 +1,7 @@
 # 5. Testing, QA & Performance Verification
 
-## 14. Automated Test Suite (49/49 Passing)
-Executed via `python manage.py test cafe -v 2` against isolated MySQL `test_bloom_bite` (`Ran 49 tests in 18.757s — OK`):
+## 14. Automated Test Suite (58/58 Passing)
+Executed via `python manage.py test cafe -v 2 --noinput` against isolated MySQL `test_bloom_bite` (`Ran 58 tests in 17.894s — OK`):
 
 | Test Class | Count | Key Verified Scenarios |
 | :--- | :--- | :--- |
@@ -23,21 +23,24 @@ Executed via `python manage.py test cafe -v 2` against isolated MySQL `test_bloo
 | `Phase13BUIMotionAndPerfTests` | 1 | Skeleton loaders, `fetchpriority="high"`, `prefers-reduced-motion`, `.bb_reveal`, `bbBarGrow` |
 | `Phase14SecurityAndPerfRemediationTests` | 4 | Key-free Maps fallback, `LOGGING` & security headers, `429` endpoint throttling, constant-query coupon report |
 | `Phase16UXAndWorkflowTests` | 2 | Unconfigured vs configured single-use password reset, eligible coupons, reorder, receipt ownership, admin alerts, dedupe notifications, availability toggle |
+| `Phase17BEmailOtpRegistrationTests` | 3 | OTP expiry, cumulative 5-attempt limit across resends, resend cooldown, OTP reuse block, SMTP failure safety |
+| `Phase17BConcurrentOtpTests` | 1 | Multithreaded `ThreadPoolExecutor` OTP verification race-condition safety |
+| `Phase17CForgotPasswordOtpTests` | 1 | Password-reset OTP cooldown, password mismatch, session invalidation, customer/admin isolation |
+| `Phase17DTransactionalEmailTests` | 1 | Branded HTML/plain-text transactional emails, `dedupe_key`, retry backoff, SMTP outage transaction safety |
+| `Phase17EEmailQueueConcurrencyAndAuditTests` | 3 | Concurrent worker single-send (`PROCESSING` lease), stale `PROCESSING` recovery after restart, retry exhaustion (`FAILED`) |
 
 ---
 
 ## 14.2 Live Browser, Performance, Security & Recovery Verification
-- **Playwright Chromium Responsive & Functional QA (`375px`, `768px`, `1024px`, `1440px`):**
-  - `0` horizontal overflows across all 5 customer pages and 11 admin pages.
-  - `0` browser console errors, `0` uncaught `pageerror`s, `0` failed network requests (`4xx/5xx`).
-  - Verified all `30` menu cards render **Order**, registration/account modal, coupon `QASAVE20` checkout discount, event packages, admin dashboard KPIs, all `8` detailed report tabs, and CSV download.
-- **Performance & Accessibility (Playwright Chromium, mobile `375px` with 4x CPU throttling):**
-  - Home (`1440px`): LCP `324 ms`, CLS `0.0269`, `62 FPS`.
-  - Home (`375px`, 4x CPU): LCP `224 ms`, CLS `0.0001`, `62 FPS`.
-  - Menu (`1440px`): LCP `264 ms`, CLS `0.0410` (reduced from `0.3083`), `63 FPS`.
-  - Menu (`375px`, 4x CPU): LCP `356 ms`, CLS `0.0598` (reduced from `0.3208`), `62 FPS`.
-  - INP (`6` interactions on `/menu/`): `MAX_INP_MS = 32 ms` (`≤ 200 ms`).
-  - Accessibility: `lang="en"`, `<main>`, `0` missing `alt`, `0` unlabeled inputs, `0` empty buttons.
+- **Phase 17E Playwright Chromium E2E & 5-Viewport Audit (`375px`, `768px`, `1024px`, `1440px`, `1920px`):**
+  - `39 / 39` E2E checks passed (`0` console errors, `0` HTTP `>=400` errors, `0 px` horizontal overflow at all 5 widths).
+  - Verified OTP registration, change-password toggle, forgot-password OTP reset, all 11 `/portal/` admin routes (`0` 403s), 3-column desktop menu grid, Cash checkout, admin payment confirm + live order queue (`READY` → `COMPLETED`), customer notification auto-read, My Activity, and table reservation → admin confirmation.
+  - Measured 5-viewport `/menu/` performance:
+    - `375×812`: LCP `208 ms`, CLS `0.0298`, `60 FPS` (`0` dropped), INP `16 ms`.
+    - `768×1024`: LCP `260 ms`, CLS `0.0308`, `60 FPS` (`0` dropped), INP `17 ms`.
+    - `1024×768`: LCP `248 ms`, CLS `0.0259`, `60 FPS` (`0` dropped), INP `17 ms`.
+    - `1440×900`: LCP `256 ms`, CLS `0.0466`, `60 FPS` (`0` dropped), INP `17 ms`.
+    - `1920×1080`: LCP `256 ms`, CLS `0.0152`, `60 FPS` (`0` dropped), INP `17 ms`.
 - **Live Razorpay Test Mode (Unmocked):** Verified Netbanking (`BARB_R`) checkout on `test_bloom_bite`: `order_UI8uzYoRsSIWDx` (`paid`), `pay_UI8v6IYEmbrTFy` (`captured`, `₹120.00`), MySQL `ORD-F5E361` (`PREPARING`) & `Payment` (`PAID`).
 - **Database Backup & Isolated Restore:** `mysqldump` (`63,012` bytes) restored into isolated `test_bloom_bite` with all `30` tables verified (`5` categories, `30` items, `6` tables, `4` packages, `8` orders, `8` payments, `5` customers).
 - **Security & Deploy Checks:** `DJANGO_DEBUG=False python manage.py check --deploy` returned `0` issues; `node --check custom.js` returned `0`; `pip-audit` confirmed `pip 26.3.1` patched (`0` `pip` CVEs) and `pillow 13.0.0` `ImageMath` unused.

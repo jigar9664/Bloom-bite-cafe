@@ -353,11 +353,13 @@ class CheckoutSerializer(serializers.Serializer):
     coupon_code = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
     notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     direct_item = DirectOrderItemSerializer(required=False, allow_null=True, default=None)
+    dining_session_id = serializers.IntegerField(required=False, allow_null=True, min_value=1, default=None)
 
     def validate(self, attrs):
         service_type = attrs.get("service_type")
         table_id = attrs.get("table_id")
-        if service_type == Order.ServiceType.DINE_IN and not table_id:
+        dining_session_id = attrs.get("dining_session_id")
+        if service_type == Order.ServiceType.DINE_IN and not table_id and not dining_session_id:
             raise serializers.ValidationError({"table_id": "Please select a table for dine-in orders."})
         if service_type == Order.ServiceType.COUNTER_PICKUP:
             attrs["table_id"] = None

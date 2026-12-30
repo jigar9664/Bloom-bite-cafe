@@ -13,11 +13,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from cafe.floor_state import reconcile_expired_holds
 from cafe.models import (
     CafeTable,
     Cart,
     CartItem,
     CouponRedemption,
+    DiningSession,
     MenuItem,
     Notification,
     Order,
@@ -198,13 +200,43 @@ class CustomerOrderListCreateView(APIView):
         customer = request.user.customer_profile
 
         table = None
-        if data["service_type"] == Order.ServiceType.DINE_IN:
-            table = get_object_or_404(CafeTable, pk=data["table_id"], is_active=True)
-
+        dining_session = None
+        dining_session_id = data.get("dining_session_id")
         direct_item_data = data.get("direct_item")
         is_direct_order = bool(direct_item_data)
 
         with transaction.atomic():
+            if dining_session_id:
+                dining_session = (
+                    DiningSession.objects.select_for_update()
+                    .select_related("table")
+                    .filter(pk=dining_session_id, status__in=(DiningSession.Status.HOLD, DiningSession.Status.ACTIVE))
+                    .first()
+                )
+                auth_ids = list(request.session.get("authorized_dining_sessions") or [])
+                if not dining_session or (
+                    dining_session.customer_id != customer.id and dining_session.id not in auth_ids
+                ):
+                    raise DRFValidationError({"dining_session_id": "You are not authorized for this dining session."})
+                table = CafeTable.objects.select_for_update().get(pk=dining_session.table_id)
+                if dining_session.status == DiningSession.Status.HOLD and dining_session.hold_expires_at <= timezone.now():
+                    reconcile_expired_holds(table=table)
+                    raise ConflictError(
+                        detail="Your 5-minute table hold expired. Please select an available table or join the waitlist.",
+                        code="hold_expired",
+                    )
+            elif data["service_type"] == Order.ServiceType.DINE_IN:
+                table = CafeTable.objects.select_for_update().filter(pk=data["table_id"], is_active=True).first()
+                if not table:
+                    return Response({"detail": "Table not found or inactive."}, status=status.HTTP_404_NOT_FOUND)
+                reconcile_expired_holds(table=table)
+                table.refresh_from_db()
+                if table.floor_status != CafeTable.FloorStatus.AVAILABLE:
+                    raise ConflictError(
+                        detail=f"{table.table_label} is currently {table.floor_status.lower()}. Join via table QR + PIN or pick another available table.",
+                        code="table_unavailable",
+                    )
+
             maps = load_active_markup_maps()
             priced_items = []
             cart = None
@@ -293,6 +325,7 @@ class CustomerOrderListCreateView(APIView):
                 order_number=_generate_order_number(),
                 customer=customer,
                 table=table,
+                dining_session=dining_session,
                 service_type=data["service_type"],
                 order_status=Order.Status.PREPARING,
                 subtotal_amount=subtotal,
@@ -304,16 +337,16 @@ class CustomerOrderListCreateView(APIView):
             )
 
             for p in priced_items:
-                ci = p["cart_item"]
+                mi = p["menu_item"]
                 OrderItem.objects.create(
                     order=order,
-                    menu_item=ci.menu_item,
-                    item_name_snapshot=ci.menu_item.name,
+                    menu_item=mi,
+                    item_name_snapshot=mi.name,
                     base_price_snapshot=p["base_price"],
                     markup_percentage_snapshot=p["markup_percentage"],
                     markup_amount_snapshot=p["markup_amount"],
                     unit_price_snapshot=p["selling_price"],
-                    quantity=ci.quantity,
+                    quantity=p["quantity"],
                     line_total=p["line_total"],
                 )
 

@@ -7,6 +7,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from cafe.floor_state import reconcile_session_after_paid_order
 from ..models import Notification, Order, Payment
 from .email_queue import queue_payment_confirmed_email
 from .notifications import create_notification_once, notify_active_admins
@@ -90,6 +91,15 @@ def _reconcile_gateway_payments(client, order: Order, payment: Payment, rzp_orde
             payment.transaction_ref = rzp_payment_id
             payment.amount = order.total_amount
             payment.save()
+            sess_rec = reconcile_session_after_paid_order(order)
+            if sess_rec.get("table_reassignment_required"):
+                notify_active_admins(
+                    notification_type=Notification.Type.PAYMENT,
+                    title=f"Table reassignment needed ({order.order_number})",
+                    message=f"Late payment verified after hold expiry; assign another table or counter pickup.",
+                    related_object_id=order.order_number,
+                    dedupe_prefix=f"admin_late_pay_reassign_{order.id}",
+                )
             create_notification_once(
                 recipient=recipient_user,
                 title=f"Payment verified ({order.order_number})",
@@ -383,6 +393,15 @@ class RazorpayVerifyView(APIView):
                 return Response(
                     {"detail": "Duplicate payment blocked."},
                     status=status.HTTP_409_CONFLICT,
+                )
+            sess_rec = reconcile_session_after_paid_order(order)
+            if sess_rec.get("table_reassignment_required"):
+                notify_active_admins(
+                    notification_type=Notification.Type.PAYMENT,
+                    title=f"Table reassignment needed ({order.order_number})",
+                    message=f"Late payment verified after hold expiry; assign another table or counter pickup.",
+                    related_object_id=order.order_number,
+                    dedupe_prefix=f"admin_late_pay_reassign_{order.id}",
                 )
 
             create_notification_once(

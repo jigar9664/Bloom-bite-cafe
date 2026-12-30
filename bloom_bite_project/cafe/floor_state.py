@@ -13,9 +13,11 @@ from .models import (
     CafeTable,
     DiningSession,
     EventBooking,
+    Order,
     Payment,
     Reservation,
     TableServiceRequest,
+    WaitlistEntry,
 )
 
 CHECKOUT_HOLD_MINUTES = 5
@@ -297,3 +299,155 @@ def confirm_table_cleaned(table_id: int, staff_user):
     locked_table.floor_status = CafeTable.FloorStatus.AVAILABLE
     locked_table.save(update_fields=["floor_status"])
     return locked_table
+
+
+@transaction.atomic
+def regenerate_session_pin(table_id: int):
+    """Securely regenerate a 6-digit HMAC PIN for a live table session, returning plaintext once."""
+    locked_table = CafeTable.objects.select_for_update().get(pk=table_id)
+    session = DiningSession.objects.select_for_update().filter(
+        table=locked_table,
+        status__in=DiningSession.LIVE_STATUSES,
+    ).first()
+    if not session:
+        raise ValidationError(f"No live dining session exists for {locked_table.table_label}.")
+    raw_pin = session.issue_pin(save=True)
+    return session, raw_pin
+
+
+@transaction.atomic
+def recommend_smallest_fit_table(guest_count: int):
+    """Return the smallest-fit active AVAILABLE table without upcoming booking conflicts."""
+    reconcile_expired_holds()
+    candidates = CafeTable.objects.filter(
+        is_active=True,
+        floor_status=CafeTable.FloorStatus.AVAILABLE,
+        capacity__gte=guest_count,
+    ).order_by("capacity", "id")
+    for tbl in candidates:
+        if not has_upcoming_booking_conflict(tbl):
+            return tbl
+    return None
+
+
+@transaction.atomic
+def join_table_via_qr_and_pin(qr_token: str, raw_pin: str, customer=None):
+    """Verify QR token + 6-digit HMAC PIN and return the authorized live DiningSession."""
+    table = CafeTable.objects.select_for_update().filter(qr_token=qr_token, is_active=True).first()
+    if not table:
+        raise ValidationError("Invalid or inactive table QR code.")
+    reconcile_expired_holds(table=table)
+    session = DiningSession.objects.select_for_update().filter(
+        table=table,
+        status__in=DiningSession.LIVE_STATUSES,
+    ).first()
+    if not session:
+        raise ValidationError(f"{table.table_label} does not have an active dining session.")
+    if not session.verify_pin(raw_pin):
+        raise ValidationError("Invalid 6-digit dining PIN.")
+    if session.status == DiningSession.Status.HOLD:
+        # Joining via physical table QR + PIN activates a held session cleanly
+        session.status = DiningSession.Status.ACTIVE
+        session.hold_expires_at = None
+        if customer is not None and session.customer is None:
+            session.customer = customer
+        session.save()
+        table.floor_status = CafeTable.FloorStatus.OCCUPIED
+        table.save(update_fields=["floor_status"])
+    elif customer is not None and session.customer is None:
+        session.customer = customer
+        session.save(update_fields=["customer"])
+    return session
+
+
+@transaction.atomic
+def reconcile_session_after_paid_order(order):
+    """Handle late Razorpay captures after hold expiry without ever stealing an occupied table."""
+    if not order.dining_session_id:
+        return {"table_reassignment_required": False}
+    session = DiningSession.objects.select_for_update().select_related("table").get(pk=order.dining_session_id)
+    if session.status != DiningSession.Status.EXPIRED:
+        return {"table_reassignment_required": False}
+
+    locked_table = CafeTable.objects.select_for_update().get(pk=session.table_id)
+    has_other_live = DiningSession.objects.filter(
+        table=locked_table,
+        status__in=DiningSession.LIVE_STATUSES,
+    ).exclude(pk=session.pk).exists()
+    if (
+        not has_other_live
+        and locked_table.floor_status == CafeTable.FloorStatus.AVAILABLE
+        and not has_upcoming_booking_conflict(locked_table)
+    ):
+        session.status = DiningSession.Status.HOLD
+        session.hold_expires_at = timezone.now() + timedelta(minutes=CHECKOUT_HOLD_MINUTES)
+        session.closed_at = None
+        session.save()
+        locked_table.floor_status = CafeTable.FloorStatus.HELD
+        locked_table.save(update_fields=["floor_status"])
+        return {"table_reassignment_required": False, "hold_restored": True}
+
+    return {"table_reassignment_required": True, "hold_restored": False}
+
+
+@transaction.atomic
+def reconcile_existing_active_orders_and_tables():
+    """Reconcile any in-progress PREPARING/READY dine-in orders on AVAILABLE tables into OCCUPIED sessions."""
+    reconciled = []
+    active_orders = (
+        Order.objects.select_for_update()
+        .select_related("table", "customer")
+        .filter(
+            service_type=Order.ServiceType.DINE_IN,
+            order_status__in=[Order.Status.PREPARING, Order.Status.READY],
+            table__isnull=False,
+            dining_session__isnull=True,
+        )
+        .order_by("created_at")
+    )
+    for ord_obj in active_orders:
+        locked_table = CafeTable.objects.select_for_update().get(pk=ord_obj.table_id)
+        existing_live = DiningSession.objects.select_for_update().filter(
+            table=locked_table,
+            status__in=DiningSession.LIVE_STATUSES,
+        ).first()
+        if existing_live:
+            ord_obj.dining_session = existing_live
+            ord_obj.save(update_fields=["dining_session"])
+            reconciled.append((ord_obj.order_number, locked_table.table_label, existing_live.session_code))
+            continue
+
+        session = DiningSession(
+            session_code=f"SES-{secrets.token_hex(4).upper()}",
+            table=locked_table,
+            customer=ord_obj.customer,
+            guest_count=min(locked_table.capacity, max(1, locked_table.capacity)),
+            status=DiningSession.Status.ACTIVE,
+            hold_expires_at=None,
+        )
+        session.issue_pin(save=False)
+        session.save()
+        locked_table.floor_status = CafeTable.FloorStatus.OCCUPIED
+        locked_table.save(update_fields=["floor_status"])
+        ord_obj.dining_session = session
+        ord_obj.save(update_fields=["dining_session"])
+        reconciled.append((ord_obj.order_number, locked_table.table_label, session.session_code))
+    return reconciled
+
+
+@transaction.atomic
+def seat_waitlist_entry(waitlist_id: int, table_id: int, staff_user):
+    """Seat a WAITING/NOTIFIED waitlist entry onto an eligible available table atomically."""
+    entry = WaitlistEntry.objects.select_for_update().get(pk=waitlist_id)
+    if entry.status not in (WaitlistEntry.Status.WAITING, WaitlistEntry.Status.NOTIFIED):
+        raise ValidationError(f"Waitlist entry {entry.waitlist_code} is already {entry.status.lower()}.")
+    session, raw_pin = activate_walkin_session(
+        table_id=table_id,
+        guest_count=entry.party_size,
+        customer=entry.customer,
+        assigned_by=staff_user,
+    )
+    entry.status = WaitlistEntry.Status.SEATED
+    entry.assigned_table = session.table
+    entry.save(update_fields=["status", "assigned_table"])
+    return entry, session, raw_pin

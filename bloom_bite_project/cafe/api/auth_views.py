@@ -527,6 +527,55 @@ class AdminLoginView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name="dispatch")
+class StaffLoginView(APIView):
+    """Authenticate an active operational floor staff account (non-admin) via email and password."""
+
+    permission_classes = [AllowAny]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+        password = serializer.validated_data["password"]
+
+        _check_rate_limit("staff", request, email)
+
+        existing = User.objects.filter(username=email).first()
+        if existing and not existing.is_active:
+            _record_failure("staff", request, email)
+            raise AuthenticationFailed("Invalid email or password.")
+
+        user = authenticate(request, username=email, password=password)
+        if user is None:
+            _record_failure("staff", request, email)
+            raise AuthenticationFailed("Invalid email or password.")
+
+        staff_profile = getattr(user, "staff_profile", None)
+        if (
+            user.is_staff
+            or user.is_superuser
+            or staff_profile is None
+            or not staff_profile.is_active
+        ):
+            _record_failure("staff", request, email)
+            raise PermissionDenied("Active floor staff privileges are required.")
+
+        _clear_failures("staff", request, email)
+        login(request, user)
+        request.session.cycle_key()
+        return Response(
+            {
+                "staff_code": staff_profile.staff_code,
+                "full_name": staff_profile.full_name,
+                "role": staff_profile.role,
+                "email": user.email,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class LogoutView(APIView):
     """Log out the current authenticated user and flush the session."""
 
@@ -550,7 +599,23 @@ class SessionStatusView(APIView):
         if not user or not user.is_authenticated:
             return Response({"authenticated": False, "role": None, "customer": None}, status=status.HTTP_200_OK)
         if user.is_staff and getattr(user, "admin_profile", None) is not None and user.admin_profile.is_active:
-            return Response({"authenticated": True, "role": "admin", "customer": None}, status=status.HTTP_200_OK)
+            return Response({"authenticated": True, "role": "admin", "customer": None, "staff": None}, status=status.HTTP_200_OK)
+        staff_profile = getattr(user, "staff_profile", None)
+        if not user.is_staff and not user.is_superuser and staff_profile is not None and staff_profile.is_active:
+            return Response(
+                {
+                    "authenticated": True,
+                    "role": "staff",
+                    "customer": None,
+                    "staff": {
+                        "staff_code": staff_profile.staff_code,
+                        "full_name": staff_profile.full_name,
+                        "role": staff_profile.role,
+                        "email": user.email,
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
         if hasattr(user, "customer_profile"):
             return Response(
                 {

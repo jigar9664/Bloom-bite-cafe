@@ -34,3 +34,7 @@ class PasswordResetRateThrottle(_ScopedUserOrIPThrottle):
 
 class OtpVerifyRateThrottle(_ScopedUserOrIPThrottle):
     scope = "otp_verify"
+
+
+class PinVerifyRateThrottle(_ScopedUserOrIPThrottle):
+    scope = "pin_verify"

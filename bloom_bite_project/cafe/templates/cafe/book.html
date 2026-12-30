@@ -10,7 +10,7 @@
       <div class="container">
         <div class="heading_container" id="bookingFormCard">
           <h2>Book A Table or Special Event</h2>
-          <p>Select your event type, date, time, package, and guest details below. Saved locally as a frontend demo.</p>
+          <p>Select your event type, package, date, time, and guest count below. Live in-cafe availability (8:00 AM – 10:30 PM IST).</p>
         </div>
         <div class="row">
           <div class="col-md-6">
@@ -45,26 +45,27 @@
                     <input id="bookDate" type="date" name="date" class="form-control" required />
                   </div>
                   <div class="col-sm-4 form-group">
-                    <label for="bookTime">Time</label>
+                    <label for="bookTime">Time (8:00 AM – 10:30 PM)</label>
                     <select id="bookTime" name="time" class="form-control nice-select wide" required>
                       <option value="" disabled selected>Select time</option>
-                      <option value="9:00 AM">9:00 AM</option>
-                      <option value="11:00 AM">11:00 AM</option>
-                      <option value="1:00 PM">1:00 PM</option>
-                      <option value="4:00 PM">4:00 PM</option>
-                      <option value="6:00 PM">6:00 PM</option>
-                      <option value="8:00 PM">8:00 PM</option>
+                      <option value="09:00">9:00 AM</option>
+                      <option value="11:00">11:00 AM</option>
+                      <option value="13:00">1:00 PM</option>
+                      <option value="16:00">4:00 PM</option>
+                      <option value="18:00">6:00 PM</option>
+                      <option value="20:00">8:00 PM</option>
                     </select>
                   </div>
                   <div class="col-sm-4 form-group">
                     <label for="bookGuests">Number of Guests</label>
                     <select id="bookGuests" name="guests" class="form-control nice-select wide" required>
                       <option value="" disabled selected>Select</option>
-                      <option value="2 Guests">2 Guests</option>
-                      <option value="4 Guests">4 Guests</option>
-                      <option value="6 Guests">6 Guests</option>
-                      <option value="8 Guests">8 Guests</option>
-                      <option value="12+ Guests">12+ Guests</option>
+                      <option value="2">2 Guests</option>
+                      <option value="4">4 Guests</option>
+                      <option value="6">6 Guests</option>
+                      <option value="8">8 Guests</option>
+                      <option value="16">16 Guests (Full Lounge)</option>
+                      <option value="26">26 Guests (Full Lounge Max)</option>
                     </select>
                   </div>
                 </div>
@@ -90,10 +91,12 @@
                   <textarea id="bookRequest" name="special_request" rows="2" class="form-control" placeholder="Seating preference, cake note, coffee bar setup..."></textarea>
                 </div>
 
+                <div id="bookingAvailabilityStatus" class="booking_note mb-2" style="font-weight:600;"></div>
+
                 <div class="btn_box">
                   <button type="submit">Submit Booking Request</button>
                 </div>
-                <p class="booking_note">Demo only: booking requests are stored in your browser and can be reviewed in Admin Portal.</p>
+                <p class="booking_note">15-minute turnaround buffer applies. Cancel reservations 2+ hours ahead and events 24+ hours ahead.</p>
                 <div class="booking_feedback" role="status" aria-live="polite"></div>
               </form>
             </div>
@@ -125,10 +128,10 @@
         <div class="packages_grid">
           <div class="package_card">
             <h5>Classic Cafe Table</h5>
-            <div class="package_price">&#8377;0 <span>booking fee</span></div>
+            <div class="package_price">&#8377;0 <span>60 mins</span></div>
             <ul>
               <li><i class="fa fa-check" aria-hidden="true"></i> Reserved dine-in seating</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 4 guests</li>
+              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 8 guests (table capacities 2–8)</li>
               <li><i class="fa fa-check" aria-hidden="true"></i> Pay only for menu items ordered</li>
             </ul>
             <button type="button" class="bb_btn_primary w-100" data-select-package="Classic Cafe Table">Select Package</button>
@@ -136,10 +139,10 @@
 
           <div class="package_card">
             <h5>Celebration Setup</h5>
-            <div class="package_price">&#8377;1,499 <span>setup</span></div>
+            <div class="package_price">&#8377;1,499 <span>120 mins</span></div>
             <ul>
               <li><i class="fa fa-check" aria-hidden="true"></i> Decorated corner table</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> 4 welcome coffees or chai</li>
+              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 6 guests &middot; 4 welcome drinks</li>
               <li><i class="fa fa-check" aria-hidden="true"></i> Warm brownie platter included</li>
             </ul>
             <button type="button" class="bb_btn_primary w-100" data-select-package="Celebration Setup">Select Package</button>
@@ -147,9 +150,9 @@
 
           <div class="package_card">
             <h5>Group Coffee Bar</h5>
-            <div class="package_price">&#8377;2,999 <span>group</span></div>
+            <div class="package_price">&#8377;2,999 <span>120 mins</span></div>
             <ul>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Seating for 6 to 10 guests</li>
+              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 8 guests</li>
               <li><i class="fa fa-check" aria-hidden="true"></i> 8 drinks of choice (hot or iced)</li>
               <li><i class="fa fa-check" aria-hidden="true"></i> Shared snacks &amp; puffs board</li>
             </ul>
@@ -158,9 +161,9 @@
 
           <div class="package_card">
             <h5>Full Lounge Booking</h5>
-            <div class="package_price">&#8377;7,999 <span>2 hours</span></div>
+            <div class="package_price">&#8377;7,999 <span>180 mins</span></div>
             <ul>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Private zone up to 20 guests</li>
+              <li><i class="fa fa-check" aria-hidden="true"></i> Private full cafe up to 26 guests</li>
               <li><i class="fa fa-check" aria-hidden="true"></i> Curated coffee &amp; bakery spread</li>
               <li><i class="fa fa-check" aria-hidden="true"></i> Dedicated cafe host service</li>
             </ul>

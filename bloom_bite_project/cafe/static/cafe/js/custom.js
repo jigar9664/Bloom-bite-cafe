@@ -8,14 +8,16 @@
     "use strict";
 
     var KEYS = {
-        bookings: "bb_bookings_v1",
         feedback: "bb_feedback_v1"
     };
 
     var currentUser = null;
     var currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
     var customerOrders = [];
+    var customerReservations = [];
+    var customerEvents = [];
     var cafeTables = [];
+    var eventPackages = [];
 
     function isDemoEnabled() {
         return window.BB_DEMO_MODE !== false;
@@ -125,6 +127,27 @@
             });
     }
 
+    function fetchEventPackages() {
+        return apiRequest("GET", "/api/v1/event-packages/")
+            .then(function (data) { eventPackages = data || []; return eventPackages; })
+            .catch(function () { eventPackages = []; return []; });
+    }
+
+    function fetchCustomerBookings() {
+        if (!currentUser) {
+            customerReservations = [];
+            customerEvents = [];
+            return Promise.resolve();
+        }
+        return Promise.all([
+            apiRequest("GET", "/api/v1/reservations/").catch(function () { return []; }),
+            apiRequest("GET", "/api/v1/events/").catch(function () { return []; })
+        ]).then(function (results) {
+            customerReservations = results[0] || [];
+            customerEvents = results[1] || [];
+        });
+    }
+
     function fetchCustomerOrders() {
         if (!currentUser) {
             customerOrders = [];
@@ -197,27 +220,10 @@
         }, 3200);
     }
 
-    // Seed sample bookings / feedback only when demo mode is enabled (until Phases 8-9)
+    // Seed sample feedback only when demo mode is enabled (until Phase 10)
     function seedDemoData() {
         if (!isDemoEnabled()) {
             return;
-        }
-        if (!localStorage.getItem(KEYS.bookings)) {
-            writeStore(KEYS.bookings, [
-                {
-                    booking_id: "EVT-501",
-                    full_name: "Naimish Prajapati",
-                    phone_no: "9898011223",
-                    email: "naimish@example.com",
-                    event_type: "Birthday Celebration",
-                    event_date: todayISO(),
-                    event_time: "6:00 PM",
-                    package_name: "Celebration Setup",
-                    no_of_guests: "8 Guests",
-                    special_request: "Window table with brownie platter.",
-                    booking_status: "Confirmed"
-                }
-            ]);
         }
         if (!localStorage.getItem(KEYS.feedback)) {
             writeStore(KEYS.feedback, [
@@ -442,7 +448,7 @@
     // Account modal rendering
     var activeAccountTab = "login";
     function renderAccountModal() {
-        var bookings = isDemoEnabled() ? readStore(KEYS.bookings, []) : [];
+        var totalBookingsCount = customerReservations.length + customerEvents.length;
         var $body = $("#bbAccountBody");
 
         var tabsHtml = '' +
@@ -452,7 +458,7 @@
                 : '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "login" ? "active" : "") + '" data-acc-tab="login"><i class="fa fa-sign-in" aria-hidden="true"></i> Login</button>' +
                   '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "register" ? "active" : "") + '" data-acc-tab="register"><i class="fa fa-user-plus" aria-hidden="true"></i> Register</button>') +
             '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> Orders (' + customerOrders.length + ')</button>' +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> Bookings (Demo: ' + bookings.length + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> Bookings (' + totalBookingsCount + ')</button>' +
             '</div>';
 
         var content = "";
@@ -541,19 +547,41 @@
                     : '<div class="bb_record_card text-center text-muted mb-0">No orders yet. Add menu items to your cart and place an in-cafe order.</div>';
             }
         } else {
-            content = '<div class="bb_demo_banner"><i class="fa fa-info-circle" aria-hidden="true"></i><span>UI Demo only: live booking history API will be connected in Phase 9.</span></div>' + (bookings.length
-                ? bookings.slice().reverse().map(function (b) {
+            if (!currentUser) {
+                content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your in-cafe table reservations and event bookings.</div>';
+            } else if (!customerReservations.length && !customerEvents.length) {
+                content = '<div class="bb_record_card text-center text-muted mb-0">No reservations or event bookings yet. Visit Events &amp; Table to book.</div>';
+            } else {
+                var resHtml = customerReservations.map(function (r) {
                     return '' +
                         '<div class="bb_record_card">' +
                         '  <div class="d-flex justify-content-between align-items-center mb-1">' +
-                        '    <strong>' + esc(b.booking_id) + ' — ' + esc(b.event_type) + '</strong>' +
-                        '    <span class="status_badge ' + statusClass(b.booking_status) + '">' + esc(b.booking_status) + '</span>' +
+                        '    <strong>' + esc(r.reservation_code) + ' — Table Reservation</strong>' +
+                        '    <span class="status_badge ' + statusClass(r.status) + '">' + esc(r.status) + '</span>' +
                         '  </div>' +
-                        '  <p class="mb-1 text-muted" style="font-size:13px;"><i class="fa fa-clock-o" aria-hidden="true"></i> ' + esc(b.event_date) + ' at ' + esc(b.event_time) + ' &middot; ' + esc(b.no_of_guests) + '</p>' +
-                        '  <p class="mb-0" style="font-size:13.5px;">Package: <strong>' + esc(b.package_name || "Standard") + '</strong></p>' +
+                        '  <p class="mb-1 text-muted" style="font-size:13px;"><i class="fa fa-clock-o" aria-hidden="true"></i> ' + esc(r.reservation_date) + ' at ' + esc((r.start_time || "").slice(0, 5)) + ' (' + esc(r.duration_minutes) + ' min) &middot; ' + esc(r.guest_count) + ' Guests</p>' +
+                        '  <div class="bb_order_footer">' +
+                        '    <span style="font-size:13.5px;">Table: <strong>' + esc(r.table_label) + '</strong></span>' +
+                        (r.can_cancel ? '<button type="button" class="admin_action_btn" data-cancel-reservation="' + esc(r.id) + '">Cancel (2h notice)</button>' : '') +
+                        '  </div>' +
                         '</div>';
-                }).join("")
-                : '<div class="bb_record_card text-center text-muted mb-0">No demo reservations yet.</div>');
+                }).join("");
+                var evtHtml = customerEvents.map(function (ev) {
+                    return '' +
+                        '<div class="bb_record_card">' +
+                        '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                        '    <strong>' + esc(ev.booking_code) + ' — ' + esc(ev.event_type) + '</strong>' +
+                        '    <span class="status_badge ' + statusClass(ev.booking_status) + '">' + esc(ev.booking_status) + '</span>' +
+                        '  </div>' +
+                        '  <p class="mb-1 text-muted" style="font-size:13px;"><i class="fa fa-clock-o" aria-hidden="true"></i> ' + esc(ev.event_date) + ' at ' + esc((ev.start_time || "").slice(0, 5)) + ' (' + esc(ev.duration_minutes) + ' min) &middot; ' + esc(ev.guest_count) + ' Guests</p>' +
+                        '  <div class="bb_order_footer">' +
+                        '    <span style="font-size:13.5px;">Package: <strong>' + esc(ev.package_name) + '</strong> (' + formatINR(ev.package_price_snapshot) + ') &middot; ' + esc(ev.table_label || "Full Lounge") + '</span>' +
+                        (ev.can_cancel ? '<button type="button" class="admin_action_btn" data-cancel-event="' + esc(ev.id) + '">Cancel (24h notice)</button>' : '') +
+                        '  </div>' +
+                        '</div>';
+                }).join("");
+                content = resHtml + evtHtml;
+            }
         }
 
         $body.html(tabsHtml + content);
@@ -687,31 +715,45 @@
         }
     }
 
-    // Render saved bookings list on book.html
+    // Render saved bookings list on book.html from MySQL APIs
     function renderSavedBookings() {
         var $wrap = $("#savedBookingsList");
         if (!$wrap.length) {
             return;
         }
-        var bookings = readStore(KEYS.bookings, []);
-        if (!bookings.length) {
-            $wrap.html('<p class="text-muted">No booking requests yet.</p>');
+        if (!currentUser) {
+            $wrap.html('<p class="text-muted">Sign in to view and manage your table reservations and event bookings.</p>');
             return;
         }
-        $wrap.html(bookings.slice().reverse().map(function (b) {
+        if (!customerReservations.length && !customerEvents.length) {
+            $wrap.html('<p class="text-muted">No reservations or event bookings yet.</p>');
+            return;
+        }
+        var resCards = customerReservations.map(function (r) {
             return '' +
                 '<div class="bb_record_card">' +
                 '  <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap" style="gap:6px;">' +
-                '    <strong>' + esc(b.booking_id) + ' — ' + esc(b.event_type) + '</strong>' +
-                '    <span class="status_badge ' + statusClass(b.booking_status) + '">' + esc(b.booking_status) + '</span>' +
+                '    <strong>' + esc(r.reservation_code) + ' — Table Reservation</strong>' +
+                '    <span class="status_badge ' + statusClass(r.status) + '">' + esc(r.status) + '</span>' +
                 '  </div>' +
-                '  <p class="mb-1">' + esc(b.full_name) + ' &middot; ' + esc(b.event_date) + ' at ' + esc(b.event_time) + ' &middot; ' + esc(b.no_of_guests) + '</p>' +
-                '  <p class="mb-1 text-muted">Package: ' + esc(b.package_name || "Classic Cafe Table") + (b.special_request ? " | Note: " + esc(b.special_request) : "") + '</p>' +
-                (b.booking_status !== "Cancelled"
-                    ? '<button type="button" class="admin_action_btn" data-cancel-booking="' + esc(b.booking_id) + '">Cancel Request</button>'
-                    : '') +
+                '  <p class="mb-1">' + esc(r.table_label) + ' &middot; ' + esc(r.reservation_date) + ' at ' + esc((r.start_time || "").slice(0, 5)) + ' &middot; ' + esc(r.guest_count) + ' Guests</p>' +
+                (r.special_request ? '<p class="mb-1 text-muted">Note: ' + esc(r.special_request) + '</p>' : '') +
+                (r.can_cancel ? '<button type="button" class="admin_action_btn" data-cancel-reservation="' + esc(r.id) + '">Cancel Reservation</button>' : '') +
                 '</div>';
-        }).join(""));
+        });
+        var evtCards = customerEvents.map(function (ev) {
+            return '' +
+                '<div class="bb_record_card">' +
+                '  <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap" style="gap:6px;">' +
+                '    <strong>' + esc(ev.booking_code) + ' — ' + esc(ev.event_type) + '</strong>' +
+                '    <span class="status_badge ' + statusClass(ev.booking_status) + '">' + esc(ev.booking_status) + '</span>' +
+                '  </div>' +
+                '  <p class="mb-1">' + esc(ev.package_name) + ' (' + formatINR(ev.package_price_snapshot) + ') &middot; ' + esc(ev.event_date) + ' at ' + esc((ev.start_time || "").slice(0, 5)) + ' &middot; ' + esc(ev.guest_count) + ' Guests</p>' +
+                '  <p class="mb-1 text-muted">Seating: ' + esc(ev.table_label || "Full Lounge") + (ev.special_request ? ' | Note: ' + esc(ev.special_request) : '') + '</p>' +
+                (ev.can_cancel ? '<button type="button" class="admin_action_btn" data-cancel-event="' + esc(ev.id) + '">Cancel Event</button>' : '') +
+                '</div>';
+        });
+        $wrap.html(resCards.concat(evtCards).join(""));
     }
 
     // Render submitted feedback on index.html
@@ -739,40 +781,112 @@
     }
 
     // Admin Portal Dashboard rendering (admin_base.html & subpages)
-    function renderBookingRows(list) {
+    function renderAdminReservationRows(list) {
         if (!list.length) {
-            return '<tr><td colspan="7" class="text-muted text-center py-3">No records found.</td></tr>';
+            return '<tr><td colspan="7" class="text-muted text-center py-3">No table reservations found.</td></tr>';
         }
-        return list.slice().reverse().map(function (b) {
+        return list.map(function (r) {
+            var actions = '';
+            if (r.status === "PENDING") {
+                actions = '<button type="button" class="admin_action_btn" data-admin-res-status="CONFIRMED" data-admin-res-id="' + esc(r.id) + '">Confirm</button> ' +
+                    '<button type="button" class="admin_action_btn" data-admin-res-status="CANCELLED" data-admin-res-id="' + esc(r.id) + '">Cancel</button>';
+            } else if (r.status === "CONFIRMED") {
+                actions = '<button type="button" class="admin_action_btn" data-admin-res-status="COMPLETED" data-admin-res-id="' + esc(r.id) + '">Complete</button> ' +
+                    '<button type="button" class="admin_action_btn" data-admin-res-status="CANCELLED" data-admin-res-id="' + esc(r.id) + '">Cancel</button>';
+            } else {
+                actions = '<span class="text-muted">—</span>';
+            }
             return '' +
                 '<tr>' +
-                '  <td><strong>' + esc(b.booking_id) + '</strong></td>' +
-                '  <td>' + esc(b.full_name) + '</td>' +
-                '  <td>' + esc(b.event_type === "Table Reservation" ? (b.package_name || "Classic Cafe Table") : b.event_type) + '</td>' +
-                '  <td>' + esc(b.event_date) + ' &middot; ' + esc(b.event_time) + '</td>' +
-                '  <td>' + esc(b.no_of_guests) + '</td>' +
-                '  <td><span class="status_badge ' + statusClass(b.booking_status) + '">' + esc(b.booking_status) + '</span></td>' +
-                '  <td>' +
-                '    <button type="button" class="admin_action_btn" data-booking-status="Confirmed" data-booking-id="' + esc(b.booking_id) + '">Confirm</button>' +
-                '    <button type="button" class="admin_action_btn" data-booking-status="Cancelled" data-booking-id="' + esc(b.booking_id) + '">Cancel</button>' +
-                '  </td>' +
+                '  <td><strong>' + esc(r.reservation_code) + '</strong></td>' +
+                '  <td>' + esc(r.customer_name) + '</td>' +
+                '  <td>' + esc(r.table_label) + '</td>' +
+                '  <td>' + esc(r.reservation_date) + ' &middot; ' + esc((r.start_time || "").slice(0, 5)) + '</td>' +
+                '  <td>' + esc(r.guest_count) + '</td>' +
+                '  <td><span class="status_badge ' + statusClass(r.status) + '">' + esc(r.status) + '</span></td>' +
+                '  <td>' + actions + '</td>' +
                 '</tr>';
         }).join("");
+    }
+
+    function renderAdminEventRows(list) {
+        if (!list.length) {
+            return '<tr><td colspan="7" class="text-muted text-center py-3">No event bookings found.</td></tr>';
+        }
+        return list.map(function (ev) {
+            var actions = '';
+            if (ev.booking_status === "PENDING") {
+                actions = '<button type="button" class="admin_action_btn" data-admin-evt-status="CONFIRMED" data-admin-evt-id="' + esc(ev.id) + '">Confirm</button> ' +
+                    '<button type="button" class="admin_action_btn" data-admin-evt-status="CANCELLED" data-admin-evt-id="' + esc(ev.id) + '">Cancel</button>';
+            } else if (ev.booking_status === "CONFIRMED") {
+                actions = '<button type="button" class="admin_action_btn" data-admin-evt-status="COMPLETED" data-admin-evt-id="' + esc(ev.id) + '">Complete</button> ' +
+                    '<button type="button" class="admin_action_btn" data-admin-evt-status="CANCELLED" data-admin-evt-id="' + esc(ev.id) + '">Cancel</button>';
+            } else {
+                actions = '<span class="text-muted">—</span>';
+            }
+            return '' +
+                '<tr>' +
+                '  <td><strong>' + esc(ev.booking_code) + '</strong></td>' +
+                '  <td>' + esc(ev.customer_name) + '</td>' +
+                '  <td>' + esc(ev.event_type) + ' (' + esc(ev.package_name) + ')</td>' +
+                '  <td>' + esc(ev.event_date) + ' &middot; ' + esc((ev.start_time || "").slice(0, 5)) + '</td>' +
+                '  <td>' + esc(ev.guest_count) + '</td>' +
+                '  <td><span class="status_badge ' + statusClass(ev.booking_status) + '">' + esc(ev.booking_status) + '</span></td>' +
+                '  <td>' + actions + '</td>' +
+                '</tr>';
+        }).join("");
+    }
+
+    function loadAdminBookingsPortal() {
+        return Promise.all([
+            apiRequest("GET", "/api/v1/admin/reservations/").catch(function () { return []; }),
+            apiRequest("GET", "/api/v1/admin/events/").catch(function () { return []; })
+        ]).then(function (results) {
+            var resList = results[0] || [];
+            var evtList = results[1] || [];
+            $("#statTotalBookings").text(resList.length + evtList.length);
+            if ($("#adminReservationsTbody").length) {
+                $("#adminReservationsTbody").html(renderAdminReservationRows(resList));
+            }
+            if ($("#adminBookingsTbody").length) {
+                $("#adminBookingsTbody").html(renderAdminEventRows(evtList));
+            }
+            if ($("#adminRecentBookingsTbody").length) {
+                var combined = resList.map(function (r) {
+                    return { code: r.reservation_code, name: r.customer_name, kind: "Table (" + r.table_label + ")", status: r.status };
+                }).concat(evtList.map(function (ev) {
+                    return { code: ev.booking_code, name: ev.customer_name, kind: ev.event_type, status: ev.booking_status };
+                })).slice(0, 5);
+                $("#adminRecentBookingsTbody").html(
+                    combined.length ? combined.map(function (b) {
+                        return '' +
+                            '<tr>' +
+                            '  <td><strong>' + esc(b.code) + '</strong></td>' +
+                            '  <td>' + esc(b.name) + '</td>' +
+                            '  <td>' + esc(b.kind) + '</td>' +
+                            '  <td><span class="status_badge ' + statusClass(b.status) + '">' + esc(b.status) + '</span></td>' +
+                            '</tr>';
+                    }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No bookings yet.</td></tr>'
+                );
+            }
+        });
     }
 
     function renderAdminPortal() {
         if (!$("#adminDashboard").length) {
             return;
         }
-        var bookings = isDemoEnabled() ? readStore(KEYS.bookings, []) : [];
         var feedback = isDemoEnabled() ? readStore(KEYS.feedback, []) : [];
 
         var avgRating = feedback.length
             ? (feedback.reduce(function (s, f) { return s + Number(f.rating || 0); }, 0) / feedback.length).toFixed(1)
             : "0.0";
 
-        $("#statTotalBookings").text(bookings.length);
         $("#statAvgRating").text(avgRating + " / 5");
+
+        if ($("#statTotalBookings").length || $("#adminReservationsTbody").length || $("#adminBookingsTbody").length || $("#adminRecentBookingsTbody").length) {
+            loadAdminBookingsPortal();
+        }
 
         if ($("#statTotalOrders").length || $("#adminRecentOrdersTbody").length || $("#adminOrdersTbody").length || $("#adminReportPaymentsTbody").length) {
             loadAdminOrdersPortal();
@@ -782,32 +896,8 @@
             loadAdminPaymentsPortal();
         }
 
-        if ($("#adminRecentBookingsTbody").length) {
-            $("#adminRecentBookingsTbody").html(
-                bookings.length ? bookings.slice().reverse().slice(0, 5).map(function (b) {
-                    return '' +
-                        '<tr>' +
-                        '  <td><strong>' + esc(b.booking_id) + '</strong></td>' +
-                        '  <td>' + esc(b.full_name) + '</td>' +
-                        '  <td>' + esc(b.event_type) + '</td>' +
-                        '  <td><span class="status_badge ' + statusClass(b.booking_status) + '">' + esc(b.booking_status) + '</span></td>' +
-                        '</tr>';
-                }).join("") : '<tr><td colspan="4" class="text-muted text-center py-3">No bookings yet.</td></tr>'
-            );
-        }
-
         if ($("#adminMenuTbody").length) {
             loadAdminMenuPortal();
-        }
-
-        if ($("#adminReservationsTbody").length) {
-            var reservations = bookings.filter(function (b) { return b.event_type === "Table Reservation"; });
-            $("#adminReservationsTbody").html(renderBookingRows(reservations));
-        }
-
-        if ($("#adminBookingsTbody").length) {
-            var events = bookings.filter(function (b) { return b.event_type !== "Table Reservation"; });
-            $("#adminBookingsTbody").html(renderBookingRows(events));
         }
 
         if ($("#adminUsersTbody").length) {
@@ -1064,13 +1154,19 @@
         updateCartBadge();
         loadPublicMenu();
         fetchTables();
-        renderSavedBookings();
+        fetchEventPackages();
         renderFeedbackList();
         renderAdminPortal();
         ensureCsrfCookie();
         fetchCurrentUser().then(function () {
-            fetchCart();
-            fetchCustomerOrders();
+            if (currentUser && $("#bookName").length) {
+                $("#bookName").val(currentUser.full_name || "");
+                $("#bookPhone").val(currentUser.phone_no || "");
+                $("#bookEmail").val(currentUser.email || "");
+            }
+            return Promise.all([fetchCart(), fetchCustomerOrders(), fetchCustomerBookings()]);
+        }).then(function () {
+            renderSavedBookings();
         });
 
         if (typeof $.fn.niceSelect === "function" && $("select.nice-select").length) {
@@ -1090,7 +1186,7 @@
         $(document).on("click", ".js-open-account", function (e) {
             e.preventDefault();
             fetchCurrentUser().then(function () {
-                return fetchCustomerOrders();
+                return Promise.all([fetchCustomerOrders(), fetchCustomerBookings()]);
             }).then(function () {
                 activeAccountTab = currentUser ? "profile" : "login";
                 renderAccountModal();
@@ -1584,67 +1680,168 @@
 
         $("#menuSearchInput").on("input", applyMenuFilter);
 
-        // Event & Table Reservation form (PDF EventBooking table)
+        function findPackageByName(name) {
+            for (var i = 0; i < eventPackages.length; i++) {
+                if (eventPackages[i].name === name) {
+                    return eventPackages[i];
+                }
+            }
+            return null;
+        }
+
+        function checkBookingAvailability() {
+            var $status = $("#bookingAvailabilityStatus");
+            if (!$status.length) {
+                return;
+            }
+            var dateVal = $("#bookDate").val();
+            var timeVal = $("#bookTime").val();
+            var guestsVal = Number($("#bookGuests").val() || 0);
+            var pkgName = $("#bookPackage").val() || "Classic Cafe Table";
+            var pkg = findPackageByName(pkgName);
+            if (!dateVal || !timeVal || !guestsVal) {
+                $status.text("");
+                return;
+            }
+            var qs = "?date=" + encodeURIComponent(dateVal) +
+                "&start_time=" + encodeURIComponent(timeVal) +
+                "&guest_count=" + encodeURIComponent(guestsVal);
+            if (pkg) {
+                qs += "&package_id=" + encodeURIComponent(pkg.id);
+            }
+            apiRequest("GET", "/api/v1/bookings/availability/" + qs)
+                .then(function (res) {
+                    if (res.full_lounge) {
+                        $status.css("color", res.is_available ? "#2c4c1e" : "#7d2a1c").text(res.detail || "");
+                    } else if (res.is_available && res.available_tables && res.available_tables.length) {
+                        var labels = res.available_tables.map(function (t) { return t.table_label + " (" + t.capacity + ")"; }).join(", ");
+                        $status.css("color", "#2c4c1e").text("Available tables: " + labels);
+                    } else {
+                        $status.css("color", "#7d2a1c").text("No tables available for this slot (15-min buffer or full lounge conflict).");
+                    }
+                })
+                .catch(function (err) {
+                    $status.css("color", "#7d2a1c").text(err.message || "Unable to check availability.");
+                });
+        }
+
+        $(document).on("change", "#bookDate, #bookTime, #bookGuests, #bookPackage", checkBookingAvailability);
+
+        // Event & Table Reservation form (MySQL backed via /api/v1/reservations/ and /api/v1/events/)
         $(".booking_form").on("submit", function (e) {
             e.preventDefault();
             var $form = $(this);
             var $fb = $form.find(".booking_feedback");
-            if (!isDemoEnabled()) {
-                $fb.removeClass("is-success").addClass("is-error").text("Demo booking submission is disabled in production mode.");
-                return;
-            }
-
-            var data = {
-                booking_id: genId("EVT"),
-                full_name: $.trim($form.find('input[name="name"]').val()),
-                phone_no: $.trim($form.find('input[name="phone"]').val()),
-                email: $.trim($form.find('input[name="email"]').val()),
-                event_type: $form.find('select[name="event_type"]').val() || "Table Reservation",
-                event_date: $form.find('input[name="date"]').val(),
-                event_time: $form.find('select[name="time"]').val(),
-                package_name: $form.find('select[name="package"]').val() || "Classic Cafe Table",
-                no_of_guests: $form.find('select[name="guests"]').val(),
-                special_request: $.trim($form.find('textarea[name="special_request"], input[name="special_request"]').val() || ""),
-                booking_status: "Pending Confirmation"
-            };
-
             $fb.removeClass("is-success is-error");
-            if (!data.full_name || !data.phone_no || !data.email || !data.event_date || !data.event_time || !data.no_of_guests) {
-                $fb.addClass("is-error").text("Complete your name, phone, email, date, time, and guest count to continue.");
+
+            if (!currentUser) {
+                $fb.addClass("is-error").text("Please sign in first to submit a table reservation or event booking.");
+                activeAccountTab = "login";
+                renderAccountModal();
+                openOverlay("#bbAccountOverlay");
                 return;
             }
 
-            var bookings = readStore(KEYS.bookings, []);
-            bookings.push(data);
-            writeStore(KEYS.bookings, bookings);
+            var eventType = $form.find('select[name="event_type"]').val() || "Table Reservation";
+            var pkgName = $form.find('select[name="package"]').val() || "Classic Cafe Table";
+            var bookingDate = $form.find('input[name="date"]').val();
+            var startTime = $form.find('select[name="time"]').val();
+            var guestCount = Number($form.find('select[name="guests"]').val() || 0);
+            var specialReq = $.trim($form.find('textarea[name="special_request"], input[name="special_request"]').val() || "");
 
-            $fb.addClass("is-success").html(
-                "<strong>Request saved (" + esc(data.booking_id) + ").</strong> " +
-                esc(data.event_type) + " for " + esc(data.no_of_guests) +
-                " on " + esc(data.event_date) + " at " + esc(data.event_time) +
-                ". Stored locally in browser demo only."
-            );
-
-            $form[0].reset();
-            if (typeof $.fn.niceSelect === "function") {
-                $form.find("select.nice-select").niceSelect("update");
+            if (!bookingDate || !startTime || !guestCount) {
+                $fb.addClass("is-error").text("Select booking date, time, and number of guests to continue.");
+                return;
             }
-            renderSavedBookings();
-            renderAdminPortal();
-            showToast("Booking " + data.booking_id + " saved (demo).");
+
+            var isPlainReservation = (eventType === "Table Reservation" && pkgName === "Classic Cafe Table");
+            var promise;
+            if (isPlainReservation) {
+                promise = apiRequest("POST", "/api/v1/reservations/", {
+                    reservation_date: bookingDate,
+                    start_time: startTime,
+                    duration_minutes: 60,
+                    guest_count: guestCount,
+                    special_request: specialReq
+                });
+            } else {
+                var pkg = findPackageByName(pkgName);
+                if (!pkg) {
+                    $fb.addClass("is-error").text("Selected package is unavailable. Refresh the page and try again.");
+                    return;
+                }
+                promise = apiRequest("POST", "/api/v1/events/", {
+                    package_id: pkg.id,
+                    event_type: eventType,
+                    event_date: bookingDate,
+                    start_time: startTime,
+                    guest_count: guestCount,
+                    special_request: specialReq
+                });
+            }
+
+            promise
+                .then(function (created) {
+                    var code = created.reservation_code || created.booking_code;
+                    var when = (created.reservation_date || created.event_date) + " at " + (created.start_time || "").slice(0, 5);
+                    $fb.addClass("is-success").html(
+                        "<strong>Booking submitted (" + esc(code) + ").</strong> " +
+                        esc(created.table_label || "Full Lounge") + " on " + esc(when) +
+                        " &middot; Status: " + esc(created.status || created.booking_status) + "."
+                    );
+                    $form[0].reset();
+                    if (currentUser) {
+                        $("#bookName").val(currentUser.full_name || "");
+                        $("#bookPhone").val(currentUser.phone_no || "");
+                        $("#bookEmail").val(currentUser.email || "");
+                    }
+                    if (typeof $.fn.niceSelect === "function") {
+                        $form.find("select.nice-select").niceSelect("update");
+                    }
+                    $("#bookingAvailabilityStatus").text("");
+                    return fetchCustomerBookings();
+                })
+                .then(function () {
+                    renderSavedBookings();
+                    showToast("Booking request saved.");
+                })
+                .catch(function (err) {
+                    $fb.addClass("is-error").text(err.message);
+                });
         });
 
-        // Cancel saved booking
-        $(document).on("click", "[data-cancel-booking]", function () {
-            var id = $(this).attr("data-cancel-booking");
-            var bookings = readStore(KEYS.bookings, []);
-            bookings.forEach(function (b) {
-                if (b.booking_id === id) { b.booking_status = "Cancelled"; }
-            });
-            writeStore(KEYS.bookings, bookings);
-            renderSavedBookings();
-            renderAdminPortal();
-            showToast("Booking " + id + " cancelled.");
+        // Cancel reservation (2h notice)
+        $(document).on("click", "[data-cancel-reservation]", function () {
+            var id = $(this).attr("data-cancel-reservation");
+            apiRequest("POST", "/api/v1/reservations/" + id + "/cancel/")
+                .then(function (res) {
+                    showToast("Reservation " + res.reservation_code + " cancelled.");
+                    return fetchCustomerBookings();
+                })
+                .then(function () {
+                    renderSavedBookings();
+                    if ($("#bbAccountOverlay").hasClass("is-open")) {
+                        renderAccountModal();
+                    }
+                })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        // Cancel event booking (24h notice)
+        $(document).on("click", "[data-cancel-event]", function () {
+            var id = $(this).attr("data-cancel-event");
+            apiRequest("POST", "/api/v1/events/" + id + "/cancel/")
+                .then(function (ev) {
+                    showToast("Event " + ev.booking_code + " cancelled.");
+                    return fetchCustomerBookings();
+                })
+                .then(function () {
+                    renderSavedBookings();
+                    if ($("#bbAccountOverlay").hasClass("is-open")) {
+                        renderAccountModal();
+                    }
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
         // Dismissible cafe announcement bar
@@ -1848,21 +2045,26 @@
                 .catch(function (err) { showToast(err.message); });
         });
 
-        $(document).on("click", "[data-booking-id]", function () {
-            if (!isDemoEnabled()) {
-                showToast("Demo booking updates are disabled in production mode.");
-                return;
-            }
-            var id = $(this).attr("data-booking-id");
-            var status = $(this).attr("data-booking-status");
-            var bookings = readStore(KEYS.bookings, []);
-            bookings.forEach(function (b) {
-                if (b.booking_id === id) { b.booking_status = status; }
-            });
-            writeStore(KEYS.bookings, bookings);
-            renderAdminPortal();
-            renderSavedBookings();
-            showToast("Booking " + id + " set to " + status + ".");
+        $(document).on("click", "[data-admin-res-id]", function () {
+            var id = $(this).attr("data-admin-res-id");
+            var nextStatus = $(this).attr("data-admin-res-status");
+            apiRequest("PATCH", "/api/v1/admin/reservations/" + id + "/", { status: nextStatus })
+                .then(function (r) {
+                    loadAdminBookingsPortal();
+                    showToast("Reservation " + r.reservation_code + " set to " + r.status + ".");
+                })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        $(document).on("click", "[data-admin-evt-id]", function () {
+            var id = $(this).attr("data-admin-evt-id");
+            var nextStatus = $(this).attr("data-admin-evt-status");
+            apiRequest("PATCH", "/api/v1/admin/events/" + id + "/", { status: nextStatus })
+                .then(function (ev) {
+                    loadAdminBookingsPortal();
+                    showToast("Event " + ev.booking_code + " set to " + ev.booking_status + ".");
+                })
+                .catch(function (err) { showToast(err.message); });
         });
 
         // Owl Carousel Testimonials

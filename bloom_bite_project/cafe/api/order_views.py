@@ -1,6 +1,7 @@
 import uuid
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -10,10 +11,21 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cafe.models import CafeTable, Cart, CartItem, MenuItem, Notification, Order, OrderItem, Payment
+from cafe.models import (
+    CafeTable,
+    Cart,
+    CartItem,
+    CouponRedemption,
+    MenuItem,
+    Notification,
+    Order,
+    OrderItem,
+    Payment,
+)
 
 from .menu_views import ConflictError
 from .permissions import IsCafeAdmin, IsCustomer
+from .pricing import evaluate_coupon_for_items, load_active_markup_maps, resolve_item_pricing
 from .serializers import (
     AdminOrderStatusSerializer,
     AdminPaymentStatusSerializer,
@@ -38,9 +50,13 @@ def _serialize_cart(cart: Cart) -> dict:
     items = list(
         cart.items.select_related("menu_item", "menu_item__category").order_by("added_at", "id")
     )
-    subtotal = sum((it.menu_item.price * it.quantity for it in items), Decimal("0.00"))
+    maps = load_active_markup_maps()
+    subtotal = sum(
+        (resolve_item_pricing(it.menu_item, maps)["selling_price"] * it.quantity for it in items),
+        Decimal("0.00"),
+    )
     return {
-        "items": CartItemSerializer(items, many=True).data,
+        "items": CartItemSerializer(items, many=True, context={"markup_maps": maps}).data,
         "item_count": sum(it.quantity for it in items),
         "subtotal_amount": f"{subtotal:.2f}",
     }
@@ -188,8 +204,39 @@ class CustomerOrderListCreateView(APIView):
                         {"cart": f"{ci.menu_item.name} is no longer available. Remove it before checkout."}
                     )
 
-            subtotal = sum((ci.menu_item.price * ci.quantity for ci in cart_items), Decimal("0.00"))
+            maps = load_active_markup_maps()
+            priced_items = []
+            for ci in cart_items:
+                p = resolve_item_pricing(ci.menu_item, maps)
+                line_total = p["selling_price"] * ci.quantity
+                priced_items.append(
+                    {
+                        "cart_item": ci,
+                        "menu_item": ci.menu_item,
+                        "menu_item_id": ci.menu_item_id,
+                        "category_id": ci.menu_item.category_id,
+                        "base_price": p["base_price"],
+                        "markup_percentage": p["markup_percentage"],
+                        "markup_amount": p["markup_amount"],
+                        "selling_price": p["selling_price"],
+                        "quantity": ci.quantity,
+                        "line_total": line_total,
+                    }
+                )
+
+            subtotal = sum((p["line_total"] for p in priced_items), Decimal("0.00"))
+            coupon_code = (data.get("coupon_code") or "").strip().upper()
+            coupon = None
             discount = Decimal("0.00")
+            if coupon_code:
+                try:
+                    coupon, discount = evaluate_coupon_for_items(
+                        coupon_code, customer, priced_items, lock_coupon=True
+                    )
+                except DjangoValidationError as exc:
+                    msg = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
+                    raise DRFValidationError({"coupon_code": msg}) from exc
+
             total = subtotal - discount
 
             order = Order.objects.create(
@@ -200,17 +247,33 @@ class CustomerOrderListCreateView(APIView):
                 order_status=Order.Status.PREPARING,
                 subtotal_amount=subtotal,
                 discount_amount=discount,
+                coupon=coupon,
+                coupon_code_snapshot=coupon.code if coupon else "",
                 total_amount=total,
                 notes=data.get("notes", "").strip(),
             )
 
-            for ci in cart_items:
+            for p in priced_items:
+                ci = p["cart_item"]
                 OrderItem.objects.create(
                     order=order,
                     menu_item=ci.menu_item,
                     item_name_snapshot=ci.menu_item.name,
-                    unit_price_snapshot=ci.menu_item.price,
+                    base_price_snapshot=p["base_price"],
+                    markup_percentage_snapshot=p["markup_percentage"],
+                    markup_amount_snapshot=p["markup_amount"],
+                    unit_price_snapshot=p["selling_price"],
                     quantity=ci.quantity,
+                    line_total=p["line_total"],
+                )
+
+            if coupon is not None:
+                CouponRedemption.objects.create(
+                    coupon=coupon,
+                    customer=customer,
+                    order=order,
+                    discount_amount=discount,
+                    status=CouponRedemption.Status.APPLIED,
                 )
 
             method = data["payment_method"]
@@ -328,6 +391,11 @@ class AdminOrderDetailView(APIView):
             if new_status != order.order_status:
                 order.order_status = new_status
                 order.save()
+
+                if new_status == Order.Status.CANCELLED:
+                    CouponRedemption.objects.filter(
+                        order=order, status=CouponRedemption.Status.APPLIED
+                    ).update(status=CouponRedemption.Status.RELEASED)
 
                 Notification.objects.create(
                     recipient=order.customer.user,

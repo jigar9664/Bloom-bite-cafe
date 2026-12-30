@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from cafe.models import MenuCategory, MenuItem
 
 from .permissions import IsCafeAdmin
+from .pricing import load_active_markup_maps
 from .serializers import MenuCategorySerializer, MenuItemSerializer
 
 
@@ -67,7 +68,10 @@ class PublicMenuItemListView(APIView):
             featured_qs = qs.filter(item_code__in=featured_codes)
             qs = featured_qs if featured_qs.exists() else qs[:10]
 
-        return Response(MenuItemSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            MenuItemSerializer(qs, many=True, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )
 
 
 class PublicMenuItemDetailView(APIView):
@@ -134,7 +138,10 @@ class AdminMenuItemListCreateView(APIView):
 
     def get(self, request):
         items = MenuItem.objects.select_related("category").all().order_by("category__display_order", "item_code")
-        return Response(MenuItemSerializer(items, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            MenuItemSerializer(items, many=True, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request):
         serializer = MenuItemSerializer(data=request.data)

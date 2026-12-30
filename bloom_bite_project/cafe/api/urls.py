@@ -64,6 +64,13 @@ from .report_views import (
     AdminReportExportCSVView,
     AdminReportsView,
 )
+from .promo_views import (
+    AdminCouponDetailView,
+    AdminCouponListCreateView,
+    AdminMarkupDetailView,
+    AdminMarkupListCreateView,
+    CustomerCouponPreviewView,
+)
 from .views import HealthCheckView
 
 app_name = "api_v1"
@@ -128,4 +135,10 @@ urlpatterns = [
     path("admin/customers/", AdminCustomerListView.as_view(), name="admin_customers"),
     path("admin/reports/", AdminReportsView.as_view(), name="admin_reports"),
     path("admin/reports/export/", AdminReportExportCSVView.as_view(), name="admin_report_export"),
+    # Markup & Coupon Management
+    path("coupons/apply/", CustomerCouponPreviewView.as_view(), name="coupon_apply"),
+    path("admin/markups/", AdminMarkupListCreateView.as_view(), name="admin_markups"),
+    path("admin/markups/<int:pk>/", AdminMarkupDetailView.as_view(), name="admin_markup_detail"),
+    path("admin/coupons/", AdminCouponListCreateView.as_view(), name="admin_coupons"),
+    path("admin/coupons/<int:pk>/", AdminCouponDetailView.as_view(), name="admin_coupon_detail"),
 ]

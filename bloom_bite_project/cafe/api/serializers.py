@@ -8,10 +8,13 @@ from cafe.models import (
     CafeTable,
     Cart,
     CartItem,
+    Coupon,
+    CouponRedemption,
     Customer,
     EventBooking,
     EventPackage,
     Feedback,
+    MarkupRule,
     MenuCategory,
     MenuItem,
     Notification,
@@ -20,6 +23,7 @@ from cafe.models import (
     Payment,
     Reservation,
 )
+from .pricing import resolve_item_pricing
 
 User = get_user_model()
 
@@ -93,6 +97,11 @@ class MenuItemSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     category_slug = serializers.CharField(source="category.slug", read_only=True)
     image_url = serializers.SerializerMethodField()
+    base_price = serializers.DecimalField(source="price", max_digits=10, decimal_places=2, read_only=True)
+    markup_percentage = serializers.SerializerMethodField()
+    markup_amount = serializers.SerializerMethodField()
+    selling_price = serializers.SerializerMethodField()
+    markup_scope = serializers.SerializerMethodField()
 
     class Meta:
         model = MenuItem
@@ -102,6 +111,11 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "price",
+            "base_price",
+            "markup_percentage",
+            "markup_amount",
+            "selling_price",
+            "markup_scope",
             "image_path",
             "image_url",
             "is_available",
@@ -111,6 +125,25 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = ("updated_at",)
+
+    def _pricing(self, obj):
+        maps = self.context.get("markup_maps")
+        cache_attr = "_cached_pricing"
+        if not hasattr(obj, cache_attr):
+            setattr(obj, cache_attr, resolve_item_pricing(obj, maps))
+        return getattr(obj, cache_attr)
+
+    def get_markup_percentage(self, obj):
+        return f"{self._pricing(obj)['markup_percentage']:.2f}"
+
+    def get_markup_amount(self, obj):
+        return f"{self._pricing(obj)['markup_amount']:.2f}"
+
+    def get_selling_price(self, obj):
+        return f"{self._pricing(obj)['selling_price']:.2f}"
+
+    def get_markup_scope(self, obj):
+        return self._pricing(obj)["markup_scope"]
 
     def get_image_url(self, obj):
         path = obj.image_path or "cafe/images/coffee-cappuccino.jpg"
@@ -150,7 +183,11 @@ class CartItemSerializer(serializers.ModelSerializer):
     menu_item_id = serializers.IntegerField(source="menu_item.id", read_only=True)
     item_code = serializers.CharField(source="menu_item.item_code", read_only=True)
     name = serializers.CharField(source="menu_item.name", read_only=True)
-    price = serializers.DecimalField(source="menu_item.price", max_digits=10, decimal_places=2, read_only=True)
+    base_price = serializers.DecimalField(source="menu_item.price", max_digits=10, decimal_places=2, read_only=True)
+    markup_percentage = serializers.SerializerMethodField()
+    markup_amount = serializers.SerializerMethodField()
+    price = serializers.SerializerMethodField()
+    selling_price = serializers.SerializerMethodField()
     is_available = serializers.BooleanField(source="menu_item.is_available", read_only=True)
     image_url = serializers.SerializerMethodField()
     line_total = serializers.SerializerMethodField()
@@ -162,18 +199,41 @@ class CartItemSerializer(serializers.ModelSerializer):
             "menu_item_id",
             "item_code",
             "name",
+            "base_price",
+            "markup_percentage",
+            "markup_amount",
             "price",
+            "selling_price",
             "is_available",
             "image_url",
             "quantity",
             "line_total",
         )
 
+    def _pricing(self, obj):
+        maps = self.context.get("markup_maps")
+        cache_attr = "_cached_cart_pricing"
+        if not hasattr(obj, cache_attr):
+            setattr(obj, cache_attr, resolve_item_pricing(obj.menu_item, maps))
+        return getattr(obj, cache_attr)
+
+    def get_markup_percentage(self, obj):
+        return f"{self._pricing(obj)['markup_percentage']:.2f}"
+
+    def get_markup_amount(self, obj):
+        return f"{self._pricing(obj)['markup_amount']:.2f}"
+
+    def get_price(self, obj):
+        return f"{self._pricing(obj)['selling_price']:.2f}"
+
+    def get_selling_price(self, obj):
+        return f"{self._pricing(obj)['selling_price']:.2f}"
+
     def get_image_url(self, obj):
         return static(obj.menu_item.image_path or "cafe/images/coffee-cappuccino.jpg")
 
     def get_line_total(self, obj):
-        return f"{obj.menu_item.price * obj.quantity:.2f}"
+        return f"{self._pricing(obj)['selling_price'] * obj.quantity:.2f}"
 
 
 class CartItemAddSerializer(serializers.Serializer):
@@ -188,7 +248,17 @@ class CartItemUpdateSerializer(serializers.Serializer):
 class OrderItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrderItem
-        fields = ("id", "menu_item", "item_name_snapshot", "unit_price_snapshot", "quantity", "line_total")
+        fields = (
+            "id",
+            "menu_item",
+            "item_name_snapshot",
+            "base_price_snapshot",
+            "markup_percentage_snapshot",
+            "markup_amount_snapshot",
+            "unit_price_snapshot",
+            "quantity",
+            "line_total",
+        )
 
 
 class PaymentSerializer(serializers.ModelSerializer):
@@ -230,6 +300,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "order_status",
             "subtotal_amount",
             "discount_amount",
+            "coupon_code_snapshot",
             "total_amount",
             "notes",
             "items",
@@ -243,6 +314,7 @@ class CheckoutSerializer(serializers.Serializer):
     table_id = serializers.IntegerField(required=False, allow_null=True)
     payment_method = serializers.ChoiceField(choices=Payment.Method.choices)
     masked_details = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    coupon_code = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
     notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
@@ -476,3 +548,99 @@ class NotificationSerializer(serializers.ModelSerializer):
             "related_object_id",
             "created_at",
         ]
+
+
+class MarkupRuleSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True, default="")
+    menu_item_name = serializers.CharField(source="menu_item.name", read_only=True, default="")
+
+    class Meta:
+        model = MarkupRule
+        fields = [
+            "id",
+            "name",
+            "scope",
+            "category",
+            "category_name",
+            "menu_item",
+            "menu_item_name",
+            "percentage",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ("created_at", "updated_at")
+
+    def validate(self, attrs):
+        scope = attrs.get("scope", getattr(self.instance, "scope", None))
+        cat = attrs.get("category", getattr(self.instance, "category", None))
+        item = attrs.get("menu_item", getattr(self.instance, "menu_item", None))
+        if scope == MarkupRule.Scope.GLOBAL:
+            attrs["category"] = None
+            attrs["menu_item"] = None
+        elif scope == MarkupRule.Scope.CATEGORY:
+            if not cat:
+                raise serializers.ValidationError({"category": "Select a category for category-wise markup."})
+            attrs["menu_item"] = None
+        elif scope == MarkupRule.Scope.ITEM:
+            if not item:
+                raise serializers.ValidationError({"menu_item": "Select a menu item for item-wise markup."})
+            attrs["category"] = None
+        return attrs
+
+
+class CouponSerializer(serializers.ModelSerializer):
+    redemptions_count = serializers.SerializerMethodField()
+    category_ids = serializers.PrimaryKeyRelatedField(
+        source="categories", many=True, queryset=MenuCategory.objects.all(), required=False
+    )
+    item_ids = serializers.PrimaryKeyRelatedField(
+        source="items", many=True, queryset=MenuItem.objects.all(), required=False
+    )
+
+    class Meta:
+        model = Coupon
+        fields = [
+            "id",
+            "code",
+            "description",
+            "discount_type",
+            "discount_value",
+            "min_order_amount",
+            "max_discount_amount",
+            "scope",
+            "category_ids",
+            "item_ids",
+            "valid_from",
+            "valid_until",
+            "total_usage_limit",
+            "per_customer_limit",
+            "is_active",
+            "redemptions_count",
+            "created_at",
+        ]
+        read_only_fields = ("created_at",)
+
+    def get_redemptions_count(self, obj) -> int:
+        return obj.redemptions.filter(status=CouponRedemption.Status.APPLIED).count()
+
+    def validate_code(self, value: str) -> str:
+        cleaned = (value or "").strip().upper()
+        if not cleaned:
+            raise serializers.ValidationError("Coupon code is required.")
+        return cleaned
+
+    def validate(self, attrs):
+        d_type = attrs.get("discount_type", getattr(self.instance, "discount_type", None))
+        d_val = attrs.get("discount_value", getattr(self.instance, "discount_value", None))
+        v_from = attrs.get("valid_from", getattr(self.instance, "valid_from", None))
+        v_until = attrs.get("valid_until", getattr(self.instance, "valid_until", None))
+        if d_type == Coupon.DiscountType.PERCENT and d_val and d_val > 100:
+            raise serializers.ValidationError({"discount_value": "Percentage discount cannot exceed 100%."})
+        if v_from and v_until and v_until <= v_from:
+            raise serializers.ValidationError({"valid_until": "Expiry date/time must be after valid_from."})
+        return attrs
+
+
+class CouponPreviewSerializer(serializers.Serializer):
+    coupon_code = serializers.CharField(max_length=32)

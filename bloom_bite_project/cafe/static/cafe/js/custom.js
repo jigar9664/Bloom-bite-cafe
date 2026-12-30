@@ -666,10 +666,13 @@
                     var disabledAttrs = it.is_available ? "" : ' aria-disabled="true" style="opacity:0.45;"';
                     var priceVal = Number(it.selling_price || it.price || 0);
                     var priceText = formatINR(priceVal);
+                    var srcsetAttr = it.image_srcset
+                        ? ' srcset="' + esc(it.image_srcset) + '" sizes="(max-width: 767px) 48vw, 320px"'
+                        : '';
                     return '' +
                         '<div class="col-6 menu-item-col ' + esc(it.category_slug) + '">' +
                         '  <div class="box">' +
-                        '    <div class="img-box"><img src="' + esc(it.image_url) + '" alt="' + esc(it.name) + '" loading="lazy" decoding="async"></div>' +
+                        '    <div class="img-box"><img src="' + esc(it.image_url) + '"' + srcsetAttr + ' alt="' + esc(it.name) + '" loading="lazy" decoding="async"></div>' +
                         '    <div class="detail-box">' +
                         '      <div class="item_meta_row"><h5>' + esc(it.name) + '</h5>' + availBadge + '</div>' +
                         '      <p>' + esc(it.description) + '</p>' +
@@ -1444,9 +1447,21 @@
 
                 $tbody.html(
                     items.length ? items.map(function (it) {
+                        var hasCloud = Boolean(it.cloudinary_url);
+                        var removeBtn = hasCloud
+                            ? '<button type="button" class="admin_action_btn" data-remove-img-id="' + it.id + '">Remove</button>'
+                            : '';
                         return '' +
                             '<tr>' +
                             '  <td>' + esc(it.item_code) + '</td>' +
+                            '  <td>' +
+                            '    <div class="d-flex align-items-center" style="gap:6px;">' +
+                            '      <img src="' + esc(it.image_url) + '" alt="' + esc(it.name) + '" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #d7cec4;">' +
+                            '      <input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="d-none" data-upload-img-input="' + it.id + '">' +
+                            '      <button type="button" class="admin_action_btn mb-0" data-upload-img-btn="' + it.id + '">' + (hasCloud ? "Replace" : "Upload") + '</button>' +
+                            removeBtn +
+                            '    </div>' +
+                            '  </td>' +
                             '  <td><strong>' + esc(it.name) + '</strong></td>' +
                             '  <td>' + esc(it.category_name) + '</td>' +
                             '  <td>' +
@@ -1461,7 +1476,7 @@
                             '    <button type="button" class="admin_action_btn" data-delete-menu-id="' + it.id + '">Delete</button>' +
                             '  </td>' +
                             '</tr>';
-                    }).join("") : '<tr><td colspan="6" class="text-muted text-center py-3">No menu items found.</td></tr>'
+                    }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No menu items found.</td></tr>'
                 );
             })
             .catch(function () {
@@ -2541,9 +2556,66 @@
                 .catch(function (err) { showToast(err.message); });
         });
 
+        function uploadMenuItemImageFile(itemId, file) {
+            if (!file) { return Promise.resolve(null); }
+            if (file.size > 5 * 1024 * 1024) {
+                return Promise.reject(new Error("Image size must be 5 MB or less."));
+            }
+            var fd = new FormData();
+            fd.append("image", file);
+            return fetch("/api/v1/admin/menu/items/" + itemId + "/image/", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "X-CSRFToken": getCookie("csrftoken") },
+                body: fd
+            }).then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (data) {
+                    if (!res.ok) {
+                        throw new Error((data && (data.detail || (data.error && data.error.message))) || "Image upload failed.");
+                    }
+                    return data;
+                });
+            });
+        }
+
+        $(document).on("click", "[data-upload-img-btn]", function () {
+            var id = $(this).attr("data-upload-img-btn");
+            $('[data-upload-img-input="' + id + '"]').trigger("click");
+        });
+
+        $(document).on("change", "[data-upload-img-input]", function () {
+            var id = $(this).attr("data-upload-img-input");
+            var file = this.files && this.files[0];
+            if (!file) { return; }
+            var $fb = $("#adminMenuFeedback");
+            $fb.removeClass("is-error").addClass("is-success").text("Uploading image to Cloudinary...");
+            uploadMenuItemImageFile(id, file)
+                .then(function (item) {
+                    $fb.removeClass("is-error").addClass("is-success").text("Uploaded Cloudinary image for " + item.name + ".");
+                    loadAdminMenuPortal();
+                    showToast("Image updated for " + item.name + ".");
+                })
+                .catch(function (err) {
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                    showToast(err.message);
+                });
+        });
+
+        $(document).on("click", "[data-remove-img-id]", function () {
+            var id = $(this).attr("data-remove-img-id");
+            apiRequest("DELETE", "/api/v1/admin/menu/items/" + id + "/image/")
+                .then(function (item) {
+                    loadAdminMenuPortal();
+                    showToast("Removed Cloudinary image for " + item.name + " (using local fallback).");
+                })
+                .catch(function (err) { showToast(err.message); });
+        });
+
         $("#adminAddMenuForm").on("submit", function (e) {
             e.preventDefault();
             var $fb = $("#adminMenuFeedback");
+            var fileInput = document.getElementById("admItemFile");
+            var selectedFile = fileInput && fileInput.files && fileInput.files[0];
             var payload = {
                 item_code: $.trim($("#admItemCode").val()),
                 name: $.trim($("#admItemName").val()),
@@ -2556,8 +2628,21 @@
             var formEl = this;
             apiRequest("POST", "/api/v1/admin/menu/items/", payload)
                 .then(function (item) {
+                    if (selectedFile) {
+                        return uploadMenuItemImageFile(item.id, selectedFile)
+                            .then(function (updated) { return updated || item; })
+                            .catch(function (upErr) {
+                                $fb.removeClass("is-success").addClass("is-error").text("Item added, but image upload failed: " + upErr.message);
+                                return item;
+                            });
+                    }
+                    return item;
+                })
+                .then(function (item) {
                     formEl.reset();
-                    $fb.removeClass("is-error").addClass("is-success").text("Added " + item.name + " (" + formatINR(item.price) + ").");
+                    if (!$fb.hasClass("is-error")) {
+                        $fb.removeClass("is-error").addClass("is-success").text("Added " + item.name + " (" + formatINR(item.price) + ").");
+                    }
                     loadAdminMenuPortal();
                     showToast("Added " + item.name + " to MySQL menu.");
                 })

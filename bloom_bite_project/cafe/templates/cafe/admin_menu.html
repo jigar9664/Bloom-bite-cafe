@@ -52,9 +52,13 @@
           <option value="cafe/images/dessert-cheesecake.jpg">Cheesecake Image</option>
         </select>
       </div>
-      <div class="col-md-8 mb-2">
+      <div class="col-md-4 mb-2">
         <label for="admItemDesc" class="sr-only">Description</label>
         <input id="admItemDesc" type="text" class="form-control" placeholder="Short description for guests" required>
+      </div>
+      <div class="col-md-4 mb-2">
+        <label for="admItemFile" class="sr-only">Upload Cloudinary Image (Optional, max 5 MB)</label>
+        <input id="admItemFile" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control-file" style="font-size:12.5px;padding-top:6px;">
       </div>
     </div>
     <div id="adminMenuFeedback" class="booking_feedback" role="status" aria-live="polite"></div>
@@ -65,6 +69,7 @@
       <thead>
         <tr>
           <th>Item ID</th>
+          <th>Image</th>
           <th>Name</th>
           <th>Category</th>
           <th>Price (&#8377;)</th>

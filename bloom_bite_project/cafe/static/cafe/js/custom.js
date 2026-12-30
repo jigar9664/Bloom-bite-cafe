@@ -527,14 +527,18 @@
                 content = customerOrders.length
                     ? customerOrders.map(function (ord) {
                         var summary = (ord.items || []).map(function (it) { return it.quantity + "x " + it.item_name_snapshot; }).join(", ");
-                        var pay = (ord.payments && ord.payments[0]) || {};
+                        var pay = (ord.payments && ord.payments[0]) || null;
+                        var isZeroSettled = Number(ord.total_amount || 0) <= 0 && !pay;
                         var serviceTxt = ord.table_label || "Counter Pickup";
                         var dateTxt = ord.created_at ? ord.created_at.slice(0, 10) : "";
-                        var payStatus = pay.payment_status || "PENDING";
-                        var canRetryPay = pay.payment_method && pay.payment_method !== "CASH" &&
+                        var payStatus = isZeroSettled ? "PAID" : ((pay && pay.payment_status) || "PENDING");
+                        var payLabel = isZeroSettled
+                            ? "Fully Discounted (" + esc(ord.coupon_code_snapshot || "COUPON") + ")"
+                            : esc((pay && pay.payment_method) || "-");
+                        var canRetryPay = !isZeroSettled && pay && pay.payment_method && pay.payment_method !== "CASH" &&
                             (payStatus === "PENDING" || payStatus === "FAILED") &&
                             ord.order_status !== "CANCELLED";
-                        var txnHtml = pay.transaction_ref ? '<div class="text-muted mt-1" style="font-size:12px;">Txn Ref: <code>' + esc(pay.transaction_ref) + '</code></div>' : '';
+                        var txnHtml = (pay && pay.transaction_ref) ? '<div class="text-muted mt-1" style="font-size:12px;">Txn Ref: <code>' + esc(pay.transaction_ref) + '</code></div>' : '';
                         var retryHtml = canRetryPay
                             ? '<button type="button" class="bb_btn_primary btn-sm" data-retry-pay-order="' + esc(ord.id) + '" data-order-number="' + esc(ord.order_number) + '" data-order-total="' + esc(ord.total_amount) + '">Pay with Razorpay</button>'
                             : '';
@@ -546,7 +550,7 @@
                             '  </div>' +
                             '  <div class="bb_order_items">' + esc(summary || "In-cafe order") + '</div>' +
                             '  <div class="bb_order_footer">' +
-                            '    <div><strong>' + formatINR(ord.total_amount) + '</strong> <span class="text-muted" style="font-size:13px;">via ' + esc(pay.payment_method || "-") + '</span> <span class="status_badge ' + statusClass(payStatus) + '">' + esc(payStatus) + '</span>' + txnHtml + '</div>' +
+                            '    <div><strong>' + formatINR(ord.total_amount) + '</strong> <span class="text-muted" style="font-size:13px;">' + (isZeroSettled ? '&middot; ' : 'via ') + payLabel + '</span> <span class="status_badge ' + statusClass(payStatus) + '">' + esc(isZeroSettled ? "SETTLED" : payStatus) + '</span>' + txnHtml + '</div>' +
                             retryHtml +
                             '  </div>' +
                             '</div>';
@@ -1924,6 +1928,16 @@
                     currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
                     updateCartBadge();
                     fetchCustomerOrders();
+
+                    if (Number(order.total_amount || 0) <= 0) {
+                        $fb.removeClass("is-error").addClass("is-success").html(
+                            "<strong>Order placed (" + esc(order.order_number) + ").</strong> " +
+                            esc(order.table_label || "Counter Pickup") + " &middot; Total ₹0.00 (Fully discounted &amp; settled via " +
+                            esc(order.coupon_code_snapshot || "coupon") + "). Track it inside Account &gt; Orders."
+                        );
+                        showToast("Order " + order.order_number + " placed (fully discounted & settled).");
+                        return;
+                    }
 
                     if (apiMethod === "CASH") {
                         $fb.removeClass("is-error").addClass("is-success").html(

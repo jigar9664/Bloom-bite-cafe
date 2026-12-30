@@ -1,3 +1,0 @@
-python-interpreter-path = "../.venv/bin/python"
-search-path = ["."]
-site-package-path = ["../.venv/lib/python3.14/site-packages"]

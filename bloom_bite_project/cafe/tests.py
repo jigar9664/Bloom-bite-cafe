@@ -2515,3 +2515,140 @@ class Phase11AMarkupAndCouponTests(TransactionTestCase):
             results = list(pool.map(checkout_user, [self.user_a, self.user_b]))
 
         self.assertEqual(sorted(results), [201, 400])
+
+
+class CloudinaryImageManagementTests(TransactionTestCase):
+    """Cloudinary upload, validation, replacement, failure safety, fallback, and authorization tests."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+        UserModel = get_user_model()
+        self.cust_user = UserModel.objects.create_user(
+            username="cld_cust", email="cldcust@example.com", password="Password123!"
+        )
+        Customer.objects.create(
+            user=self.cust_user, customer_code="CLD-CUST-1", full_name="Cloud Customer", phone_no="9711111111"
+        )
+        self.admin_user = UserModel.objects.create_user(
+            username="cld_adm", email="cldadm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=self.admin_user, employee_code="EMP-CLD-1", role_title="Manager", phone_no="9799999999", is_active=True
+        )
+        self.item = MenuItem.objects.first()
+        self.cust_client = Client(enforce_csrf_checks=True)
+        self.adm_client = Client(enforce_csrf_checks=True)
+        self.cust_client.force_login(self.cust_user)
+        self.adm_client.force_login(self.admin_user)
+
+    def _csrf(self, client):
+        client.get(reverse("api_v1:auth_csrf"))
+        return client.cookies["csrftoken"].value
+
+    def _make_png_file(self, name="espresso.png"):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color=(212, 154, 58)).save(buf, format="PNG")
+        return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+    def test_upload_replace_remove_failure_validation_and_auth(self):
+        from unittest.mock import patch
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        url = reverse("api_v1:admin_menu_item_image", args=[self.item.id])
+        csrf_cust = self._csrf(self.cust_client)
+        csrf_adm = self._csrf(self.adm_client)
+
+        # 1. Customer cannot upload or delete images (403)
+        self.assertEqual(
+            self.cust_client.post(url, data={"image": self._make_png_file()}, HTTP_X_CSRFTOKEN=csrf_cust).status_code,
+            403,
+        )
+        self.assertEqual(self.cust_client.delete(url, HTTP_X_CSRFTOKEN=csrf_cust).status_code, 403)
+
+        # 2. Validation: fake image content, bad extension, and >5 MB rejected (400)
+        fake_jpg = SimpleUploadedFile("fake.jpg", b"not-an-image-payload", content_type="image/jpeg")
+        self.assertEqual(
+            self.adm_client.post(url, data={"image": fake_jpg}, HTTP_X_CSRFTOKEN=csrf_adm).status_code,
+            400,
+        )
+        bad_ext = SimpleUploadedFile("icon.svg", b"<svg></svg>", content_type="image/svg+xml")
+        self.assertEqual(
+            self.adm_client.post(url, data={"image": bad_ext}, HTTP_X_CSRFTOKEN=csrf_adm).status_code,
+            400,
+        )
+        oversized = SimpleUploadedFile("huge.png", b"0" * (5 * 1024 * 1024 + 1), content_type="image/png")
+        self.assertEqual(
+            self.adm_client.post(url, data={"image": oversized}, HTTP_X_CSRFTOKEN=csrf_adm).status_code,
+            400,
+        )
+
+        # 3. Successful upload stores URL + public_id and returns optimized responsive URLs
+        with (
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_CLOUD_NAME", "demo_cloud"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_KEY", "demo_key"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_SECRET", "super_secret_do_not_leak"),
+            patch(
+                "cloudinary.uploader.upload",
+                return_value={
+                    "secure_url": "https://res.cloudinary.com/demo_cloud/image/upload/v1/bloom_bite/menu/item_1.png",
+                    "public_id": "bloom_bite/menu/item_1",
+                },
+            ),
+        ):
+            up1 = self.adm_client.post(url, data={"image": self._make_png_file()}, HTTP_X_CSRFTOKEN=csrf_adm)
+            self.assertEqual(up1.status_code, 200)
+            data1 = up1.json()
+            self.assertIn("f_auto,q_auto,w_600,c_fill/", data1["image_url"])
+            self.assertIn("360w", data1["image_srcset"])
+            self.assertEqual(data1["cloudinary_public_id"], "bloom_bite/menu/item_1")
+            self.assertNotIn("super_secret_do_not_leak", str(data1))
+
+        # 4. Upload failure during replacement preserves existing image and does NOT destroy old asset
+        with (
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_CLOUD_NAME", "demo_cloud"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_KEY", "demo_key"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_SECRET", "super_secret_do_not_leak"),
+            patch("cloudinary.uploader.upload", side_effect=RuntimeError("network error")),
+            patch("cloudinary.uploader.destroy") as mock_destroy,
+        ):
+            fail_up = self.adm_client.post(url, data={"image": self._make_png_file()}, HTTP_X_CSRFTOKEN=csrf_adm)
+            self.assertEqual(fail_up.status_code, 502)
+            mock_destroy.assert_not_called()
+            self.item.refresh_from_db()
+            self.assertEqual(self.item.cloudinary_public_id, "bloom_bite/menu/item_1")
+
+        # 5. Successful replacement deletes old public_id and stores new one
+        with (
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_CLOUD_NAME", "demo_cloud"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_KEY", "demo_key"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_SECRET", "super_secret_do_not_leak"),
+            patch(
+                "cloudinary.uploader.upload",
+                return_value={
+                    "secure_url": "https://res.cloudinary.com/demo_cloud/image/upload/v2/bloom_bite/menu/item_2.png",
+                    "public_id": "bloom_bite/menu/item_2",
+                },
+            ),
+            patch("cloudinary.uploader.destroy") as mock_destroy,
+        ):
+            up2 = self.adm_client.post(url, data={"image": self._make_png_file()}, HTTP_X_CSRFTOKEN=csrf_adm)
+            self.assertEqual(up2.status_code, 200)
+            mock_destroy.assert_called_once_with("bloom_bite/menu/item_1", resource_type="image")
+            self.assertEqual(up2.json()["cloudinary_public_id"], "bloom_bite/menu/item_2")
+
+        # 6. Removal clears Cloudinary fields, calls destroy, and reverts to local fallback image_path
+        with (
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_CLOUD_NAME", "demo_cloud"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_KEY", "demo_key"),
+            patch("cafe.api.cloudinary_utils.settings.CLOUDINARY_API_SECRET", "super_secret_do_not_leak"),
+            patch("cloudinary.uploader.destroy") as mock_destroy,
+        ):
+            rem = self.adm_client.delete(url, HTTP_X_CSRFTOKEN=csrf_adm)
+            self.assertEqual(rem.status_code, 200)
+            mock_destroy.assert_called_once_with("bloom_bite/menu/item_2", resource_type="image")
+            self.assertEqual(rem.json()["cloudinary_url"], "")
+            self.assertIn("/static/", rem.json()["image_url"])

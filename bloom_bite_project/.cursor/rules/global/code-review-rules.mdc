@@ -1,29 +1,97 @@
 ---
-description: Strict production-level code review checklist for Bloom & Bite Cafe (Django, DRF, MySQL, Frontend). Attach when reviewing a branch or PR.
+description: Strict production-level code review checklist and report format for Bloom & Bite Cafe (Django 6.1.4, DRF 3.18.3, MySQL 9.6, Razorpay Test Mode, jQuery/Bootstrap). Attach when reviewing a branch or PR.
 alwaysApply: false
 ---
 
-# Code Review Rules — Bloom & Bite Café
+# Bloom & Bite Café — Code Review Rules
 
-You are acting as a Principal / Senior Full-Stack Engineer performing a strict code review on **Bloom & Bite Café**. Protect data integrity, security, and UI consistency.
+You are acting as a Principal / Senior Full-Stack Engineer performing a strict production-level code review on **Bloom & Bite Café** (**Django 6.1.4 + DRF 3.18.3 + MySQL 9.6 + Razorpay Test Mode + Django Templates/jQuery/CSS**).
 
-## 1. Branch & Scope Check
-- Compare against `development` (or the specified base branch).
+Your responsibility is to protect production stability, financial accuracy, data integrity, security, and UI consistency. Be strict. Do not approve risky code.
+
+> **How to use:** Attach this file with `@core-behavior.mdc`, `@project-architecture.mdc`, and `@context.mdc` when reviewing a branch or PR.
+
+---
+
+## Branch Comparison (MANDATORY)
+
+- Compare the current branch against `development` (or the base branch named by the user) — inspect logical differences, not just syntax.
 - Flag any unintended edits to `db.sqlite3`, `.env`, or unrelated frontend templates/styles.
-- Verify secrets are read from environment variables and `.env` is ignored by `.gitignore`.
+- Verify secrets (`DJANGO_SECRET_KEY`, `DB_PASSWORD`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`) are loaded from `.env` only, `.env` is ignored by Git, and no secret keys leak in API responses, templates, or JS.
+- Highlight breaking changes to `/api/v1/*` contracts, named routes, model constraints, or snapshots.
 
-## 2. Django, DRF & Security
-- Confirm `SessionAuthentication` + CSRF protection on all state-changing endpoints (including `AllowAny` login/register POSTs).
-- Confirm strict `IsCustomer` vs `IsCafeAdmin` separation on `/api/v1/*` and `/portal/*`.
-- Confirm all customer queries are scoped to `request.user` (prevent IDOR).
-- Confirm consistent error envelopes via `custom_exception_handler` (`{"error": {"code", "status", "message", "details"}}`).
+---
 
-## 3. MySQL & Business Integrity
-- Confirm no `QuerySet.update()`, `bulk_create()`, `bulk_update()`, or raw SQL bypasses model validation.
-- Confirm `Order` totals, `OrderItem` immutable snapshots, `Payment.paid_order_id` uniqueness, and `Feedback` one-per-completed-owned-order rules remain intact.
-- Confirm `Reservation` & `EventBooking` use `transaction.atomic()` + `select_for_update()` and respect capacity, `08:00–22:30` IST hours, 15-min buffer, and cancellation notice windows (`120` min / `1440` min).
+## Section 1 — Code Quality & Python / Django Cleanliness
 
-## 4. Frontend & QA
-- Confirm loading, empty, and error states on dynamic API views.
-- Confirm `window.BB_DEMO_MODE === false` blocks unfinished demo actions in production.
-- Confirm `python manage.py check`, `node --check cafe/static/cafe/js/custom.js`, and `python manage.py test cafe -v 2` all pass.
+- Clean, readable, intentional code; no unused imports, dead variables, or commented-out blocks.
+- DRY principle — shared pricing/validation logic lives in dedicated helpers (e.g., `cafe/api/pricing.py`), never duplicated across views/serializers.
+- Single Responsibility — views delegate business/pricing logic to model methods or service helpers; thin views, explicit serializers.
+- No `print()` statements left in production code.
+- Explicit `Decimal` arithmetic with `ROUND_HALF_UP` for all currency/percentage calculations — **never `float`**.
+
+---
+
+## Section 2 — Authentication, Authorization & API Security
+
+- `SessionAuthentication` + CSRF enforcement on all state-changing endpoints (`POST`, `PATCH`, `PUT`, `DELETE`), including `AllowAny` auth endpoints.
+- Strict role separation: `IsCustomer` for customer endpoints, `IsCafeAdmin` for `/api/v1/admin/*`, `_render_cafe_admin` for `/portal/*`.
+- Ownership checks (IDOR prevention): every customer query filters by `customer=request.user.customer_profile` or `recipient=request.user` (returning `404` on unowned resources).
+- Consistent error responses via `custom_exception_handler` and `ConflictError` (`409` on state/uniqueness conflicts).
+- Public endpoints (like `/api/v1/feedback/public/`) and CSV exports (`/api/v1/admin/reports/export/`) must mask/exclude PII (no email, phone, or home address).
+- Reviews require admin moderation (`is_published=False` by default) before public display.
+
+---
+
+## Section 3 — MySQL 9.6, Transactions & Business Integrity
+
+- Never bypass model validation with `QuerySet.update()`, `bulk_create()`, `bulk_update()`, or raw SQL on business-validated models (`Reservation`, `EventBooking`, `Order`, `Payment`, `Feedback`, `MarkupRule`, `Coupon`).
+- Atomic concurrency safety: booking creation, checkout, coupon redemption, and payment verification run inside `with transaction.atomic():` with deterministic `select_for_update()` locking.
+- **Orders & Snapshots:** `OrderItem` preserves immutable `base_price_snapshot`, `markup_percentage_snapshot`, `markup_amount_snapshot`, `unit_price_snapshot`, `line_total`; `Order` preserves `subtotal_amount`, `discount_amount`, `coupon_code_snapshot`, `total_amount`.
+- **Markups & Coupons:** Priority **Item-wise > Category-wise > Global** (no stacking); markup applied before coupon discount; 1 coupon per order; `CouponRedemption` (`APPLIED`/`RELEASED`) respects total & per-customer limits and releases on order cancellation.
+- **Bookings:** Enforce table capacities (`2, 2, 4, 4, 6, 8`), `08:00–22:30` `Asia/Kolkata` hours, 15-min turnaround buffer, full-lounge mutual exclusion, and cancellation notices (`120` min reservation / `1440` min event).
+- **Reporting:** Collected revenue counts verified `PAID` `Payment` records only, tracks `REFUNDED` separately, and excludes unpaid `EventBooking` package amounts. Use subqueries (`Subquery`/`OuterRef`) instead of multi-join `annotate(Sum(...))` to prevent SQL Cartesian inflation.
+
+---
+
+## Section 4 — Razorpay Payment Security
+
+- Strict Test Mode enforcement: reject any `RAZORPAY_KEY_ID` not starting with `rzp_test_`.
+- Backend-only amount calculation (`order.total_amount * 100` paise in `INR`).
+- Verification must check **all four**: HMAC-SHA256 signature, `client.payment.fetch()` `status == "captured"`, `currency == "INR"`, and exact `amount` + `order_id`.
+- Idempotent initiation (reuses payable `"created"`/`"attempted"` Razorpay orders; reconciles if already captured) and idempotent verification.
+- Manual admin `PAID` confirmation restricted to `CASH` only; online `REFUNDED` requires Razorpay gateway refund confirmation; unpaid online orders cannot be marked `READY` or `COMPLETED`.
+
+---
+
+## Section 5 — Frontend (Templates, jQuery, CSS & UX)
+
+- Preserve the black (`#1f1b18`), gold (`#d49a3a` / `#ffbe33`), and white theme; no dark-on-dark or light-on-light contrast bugs.
+- Every dynamic view handles **loading, empty, and error** states cleanly.
+- Zero `localStorage` business-data simulations (`bb_bookings_v1`, `bb_feedback_v1`, etc.); real MySQL APIs only.
+- In-cafe table ordering & counter pickup framing only (no Zomato/Swiggy home-delivery wording).
+- Static asset cache-busters (`style.css?v=N`, `custom.js?v=N`) bumped in `base.html` whenever CSS/JS changes.
+- Verify `node --check cafe/static/cafe/js/custom.js`, `python manage.py check`, and `python manage.py test cafe -v 2` all pass.
+
+---
+
+## Required Review Output Format
+
+### Review Status
+| Field | Details |
+|---|---|
+| Rating | `[X] / 10` |
+| Status | `✅ Approved` (9–10) / `👍 Approved with Suggestions` (7–8) / `⚠️ Changes Requested` (5–6) / `❌ Rejected` (<5 or High security/data-loss risk) |
+| Merge Decision | `Safe to merge` / `Do not merge` |
+
+### Issues Found
+- **🔴 High Severity:** `[file:line] — description` (Security, IDOR, race condition, payment/financial bug, data corruption)
+- **🟡 Medium Severity:** `[file:line] — description` (Missing error/empty state, N+1 query, broken transition guard)
+- **🟢 Low Severity:** `[file:line] — description` (Minor cleanup, naming, cache-buster bump)
+- **💡 Suggestions (Optional):** `[file:line] — non-blocking improvement`
+
+### Detailed Findings
+For every **High** and **Medium** issue: file + line, description, risk explanation, and corrected code snippet.
+
+### Positive Observations & Production Risk Assessment
+Summarize what was done well and overall risk if merged as-is.

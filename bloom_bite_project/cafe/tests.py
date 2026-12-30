@@ -1645,3 +1645,234 @@ class RazorpayPaymentTests(TransactionTestCase):
                 HTTP_X_CSRFTOKEN=csrf_a,
             )
             self.assertEqual(cash_init.status_code, 400)
+
+
+class Phase9BookingManagementTests(TransactionTestCase):
+    """Phase 9 table reservation, event booking, availability, concurrency, and admin workflow tests."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+        UserModel = get_user_model()
+        self.user_a = UserModel.objects.create_user(username="p9_a", email="p9a@example.com", password="Password123!")
+        self.cust_a = Customer.objects.create(
+            user=self.user_a, customer_code="P9-CUST-A", full_name="Phase9 Customer A", phone_no="9311111111"
+        )
+        self.user_b = UserModel.objects.create_user(username="p9_b", email="p9b@example.com", password="Password123!")
+        self.cust_b = Customer.objects.create(
+            user=self.user_b, customer_code="P9-CUST-B", full_name="Phase9 Customer B", phone_no="9322222222"
+        )
+        self.admin_user = UserModel.objects.create_user(
+            username="p9_adm", email="p9adm@example.com", password="Password123!", is_staff=True
+        )
+        Admin.objects.create(
+            user=self.admin_user, employee_code="EMP-P9-1", role_title="Manager", phone_no="9399999999", is_active=True
+        )
+
+        self.client_a = Client(enforce_csrf_checks=True)
+        self.client_b = Client(enforce_csrf_checks=True)
+        self.adm_client = Client(enforce_csrf_checks=True)
+        self.client_a.force_login(self.user_a)
+        self.client_b.force_login(self.user_b)
+        self.adm_client.force_login(self.admin_user)
+
+    def _csrf(self, client):
+        client.get(reverse("api_v1:auth_csrf"))
+        return client.cookies["csrftoken"].value
+
+    def test_availability_reservations_events_cancellation_and_admin_workflow(self):
+        from datetime import date, time, timedelta
+        from django.utils import timezone
+
+        # 1. Public event packages match approved rules
+        pkg_resp = self.client_a.get(reverse("api_v1:event_packages"))
+        self.assertEqual(pkg_resp.status_code, 200)
+        pkgs = {p["name"]: p for p in pkg_resp.json()}
+        self.assertEqual(len(pkgs), 4)
+        self.assertEqual(pkgs["Classic Cafe Table"]["max_guests"], 8)
+        self.assertEqual(pkgs["Classic Cafe Table"]["default_duration_minutes"], 60)
+        self.assertEqual(pkgs["Full Lounge Booking"]["max_guests"], 26)
+        self.assertEqual(pkgs["Full Lounge Booking"]["default_duration_minutes"], 180)
+
+        future_date = (timezone.localdate() + timedelta(days=4)).isoformat()
+
+        # 2. Opening hours enforced on availability (07:30 rejected)
+        bad_avail = self.client_a.get(
+            reverse("api_v1:booking_availability") + f"?date={future_date}&start_time=07:30&guest_count=2"
+        )
+        self.assertEqual(bad_avail.status_code, 400)
+
+        ok_avail = self.client_a.get(
+            reverse("api_v1:booking_availability") + f"?date={future_date}&start_time=11:00&guest_count=6"
+        )
+        self.assertEqual(ok_avail.status_code, 200)
+        self.assertTrue(ok_avail.json()["is_available"])
+        self.assertEqual(len(ok_avail.json()["available_tables"]), 2)  # 6-seat and 8-seat tables
+
+        # 3. Create table reservation (with CSRF) and test 15-min buffer conflict
+        csrf_a = self._csrf(self.client_a)
+        table_6 = CafeTable.objects.filter(capacity=6).first()
+        res_resp = self.client_a.post(
+            reverse("api_v1:reservations"),
+            data={
+                "table_id": table_6.id,
+                "reservation_date": future_date,
+                "start_time": "11:00",
+                "duration_minutes": 60,
+                "guest_count": 6,
+                "special_request": "Quiet corner",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(res_resp.status_code, 201)
+        res_id = res_resp.json()["id"]
+
+        # 12:05 on same table overlaps 11:00-12:00 + 15-min buffer -> 409
+        buf_conflict = self.client_a.post(
+            reverse("api_v1:reservations"),
+            data={
+                "table_id": table_6.id,
+                "reservation_date": future_date,
+                "start_time": "12:05",
+                "duration_minutes": 60,
+                "guest_count": 4,
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(buf_conflict.status_code, 409)
+
+        # 4. Customer B cannot cancel Customer A's reservation (404) or access admin APIs (403)
+        csrf_b = self._csrf(self.client_b)
+        self.assertEqual(
+            self.client_b.post(
+                reverse("api_v1:reservation_cancel", args=[res_id]),
+                HTTP_X_CSRFTOKEN=csrf_b,
+            ).status_code,
+            404,
+        )
+        self.assertEqual(self.client_b.get(reverse("api_v1:admin_reservations")).status_code, 403)
+
+        # 5. Full Lounge event conflicts with existing reservation on same day/window (409)
+        lounge_conflict = self.client_a.post(
+            reverse("api_v1:events"),
+            data={
+                "package_id": pkgs["Full Lounge Booking"]["id"],
+                "event_type": "Private Lounge Event",
+                "event_date": future_date,
+                "start_time": "11:30",
+                "guest_count": 20,
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(lounge_conflict.status_code, 409)
+
+        # Admin confirms then completes reservation + creates notifications
+        csrf_adm = self._csrf(self.adm_client)
+        self.assertEqual(
+            self.adm_client.patch(
+                reverse("api_v1:admin_reservation_detail", args=[res_id]),
+                data={"status": "CONFIRMED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            200,
+        )
+
+        # Customer A cancels reservation (>2h notice) -> 200
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:reservation_cancel", args=[res_id]),
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            200,
+        )
+
+        # Now Full Lounge booking succeeds on that cleared window!
+        lounge_ok = self.client_a.post(
+            reverse("api_v1:events"),
+            data={
+                "package_id": pkgs["Full Lounge Booking"]["id"],
+                "event_type": "Private Lounge Event",
+                "event_date": future_date,
+                "start_time": "11:30",
+                "guest_count": 26,
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(lounge_ok.status_code, 201)
+        evt_id = lounge_ok.json()["id"]
+
+        # Admin confirms event booking and checks notifications created
+        self.assertEqual(
+            self.adm_client.patch(
+                reverse("api_v1:admin_event_detail", args=[evt_id]),
+                data={"status": "CONFIRMED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            200,
+        )
+        self.assertGreaterEqual(Notification.objects.filter(recipient=self.user_a).count(), 4)
+
+        # 6. Event cancellation notice (24h) enforced: near-term event (<24h) cannot be cancelled
+        near_dt = timezone.localtime() + timedelta(hours=4)
+        if near_dt.time() >= time(8, 0) and near_dt.time() <= time(20, 0):
+            near_evt = EventBooking.objects.create(
+                booking_code="EVT-NEAR-1",
+                customer=self.cust_a,
+                package=EventPackage.objects.get(pk=pkgs["Celebration Setup"]["id"]),
+                table=table_6,
+                package_price_snapshot=Decimal("1499.00"),
+                event_type="Birthday Celebration",
+                event_date=near_dt.date(),
+                start_time=near_dt.time().replace(second=0, microsecond=0),
+                duration_minutes=120,
+                end_time=(near_dt + timedelta(hours=2)).time().replace(second=0, microsecond=0),
+                guest_count=4,
+                booking_status=EventBooking.Status.CONFIRMED,
+            )
+            self.assertEqual(
+                self.client_a.post(
+                    reverse("api_v1:event_cancel", args=[near_evt.id]),
+                    HTTP_X_CSRFTOKEN=csrf_a,
+                ).status_code,
+                400,
+            )
+
+    def test_concurrent_api_reservations_same_table_only_one_succeeds(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import timedelta
+        from django.db import connections
+        from django.utils import timezone
+
+        future_date = (timezone.localdate() + timedelta(days=6)).isoformat()
+        table_4 = CafeTable.objects.filter(capacity=4).first()
+
+        def book_for_user(user):
+            connections.close_all()
+            c = Client(enforce_csrf_checks=True)
+            c.force_login(user)
+            c.get(reverse("api_v1:auth_csrf"))
+            csrf = c.cookies["csrftoken"].value
+            resp = c.post(
+                reverse("api_v1:reservations"),
+                data={
+                    "table_id": table_4.id,
+                    "reservation_date": future_date,
+                    "start_time": "16:00",
+                    "duration_minutes": 60,
+                    "guest_count": 4,
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            connections.close_all()
+            return resp.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(book_for_user, [self.user_a, self.user_b]))
+
+        self.assertEqual(sorted(results), [201, 409])

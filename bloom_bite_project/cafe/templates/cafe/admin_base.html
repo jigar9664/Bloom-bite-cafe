@@ -13,7 +13,7 @@
 
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=30" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=32" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}?v=4" rel="stylesheet" />
 </head>
 
@@ -95,6 +95,12 @@
           </a>
         </li>
         <li>
+          <a href="{% url 'cafe:admin_staff' %}" class="admin_nav_link{% if request.resolver_match.url_name == 'admin_staff' %} is-active{% endif %}">
+            <i class="fa fa-id-badge" aria-hidden="true"></i>
+            <span>Staff Accounts</span>
+          </a>
+        </li>
+        <li>
           <a href="{% url 'cafe:admin_payments' %}" class="admin_nav_link{% if request.resolver_match.url_name == 'admin_payments' %} is-active{% endif %}">
             <i class="fa fa-credit-card" aria-hidden="true"></i>
             <span>Payments</span>
@@ -146,7 +152,7 @@
     window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
     window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
   </script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=31"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=32"></script>
 </body>
 
 </html>

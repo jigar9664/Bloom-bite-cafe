@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.html import escape
 from rest_framework import status
-from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -210,14 +210,20 @@ class CustomerOrderListCreateView(APIView):
                 dining_session = (
                     DiningSession.objects.select_for_update()
                     .select_related("table")
-                    .filter(pk=dining_session_id, status__in=(DiningSession.Status.HOLD, DiningSession.Status.ACTIVE))
+                    .filter(pk=dining_session_id)
                     .first()
                 )
                 auth_ids = list(request.session.get("authorized_dining_sessions") or [])
-                if not dining_session or (
-                    dining_session.customer_id != customer.id and dining_session.id not in auth_ids
-                ):
-                    raise DRFValidationError({"dining_session_id": "You are not authorized for this dining session."})
+                if not dining_session:
+                    raise PermissionDenied("Dining session not found or unauthorized.")
+                if dining_session.status in (DiningSession.Status.CLOSED, DiningSession.Status.EXPIRED):
+                    raise PermissionDenied("This dining session has ended. Please start a new session.")
+                if dining_session.status == DiningSession.Status.HOLD:
+                    if dining_session.customer_id != customer.id:
+                        raise PermissionDenied("This table hold belongs exclusively to another customer.")
+                elif dining_session.customer_id != customer.id and dining_session.id not in auth_ids:
+                    raise PermissionDenied("You are not authorized to order for this dining session.")
+
                 table = CafeTable.objects.select_for_update().get(pk=dining_session.table_id)
                 if dining_session.status == DiningSession.Status.HOLD and dining_session.hold_expires_at <= timezone.now():
                     reconcile_expired_holds(table=table)
@@ -231,7 +237,20 @@ class CustomerOrderListCreateView(APIView):
                     return Response({"detail": "Table not found or inactive."}, status=status.HTTP_404_NOT_FOUND)
                 reconcile_expired_holds(table=table)
                 table.refresh_from_db()
-                if table.floor_status != CafeTable.FloorStatus.AVAILABLE:
+                if table.floor_status == CafeTable.FloorStatus.HELD:
+                    # Allow only the holding customer to complete checkout against their active hold
+                    own_hold = DiningSession.objects.select_for_update().filter(
+                        table=table,
+                        status=DiningSession.Status.HOLD,
+                        customer=customer,
+                    ).first()
+                    if not own_hold:
+                        raise ConflictError(
+                            detail=f"{table.table_label} is currently held by another customer.",
+                            code="table_held",
+                        )
+                    dining_session = own_hold
+                elif table.floor_status != CafeTable.FloorStatus.AVAILABLE:
                     raise ConflictError(
                         detail=f"{table.table_label} is currently {table.floor_status.lower()}. Join via table QR + PIN or pick another available table.",
                         code="table_unavailable",

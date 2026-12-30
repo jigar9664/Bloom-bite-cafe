@@ -1,0 +1,44 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Staff Login | Bloom &amp; Bite Cafe</title>
+  <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png" />
+  <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
+  <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=32" rel="stylesheet" />
+  <link href="{% static 'cafe/css/responsive.css' %}" rel="stylesheet" />
+</head>
+<body class="staff_login_body">
+  <main class="staff_login_wrap">
+    <div class="staff_login_card">
+      <div class="text-center mb-4">
+        <span class="bb_code_pill mb-2">Bloom &amp; Bite Cafe</span>
+        <h1 class="h3 mb-1" style="color:#ffffff;">Floor Staff Portal</h1>
+        <p class="mb-0" style="color:#cfc6bc;font-size:13.5px;">Sign in with your operational staff account</p>
+      </div>
+      <form id="staffLoginForm" data-next-url="{{ next_url|default:'/staff/' }}" novalidate>
+        <div class="form-group">
+          <label for="staffLoginEmail" style="color:#e6dfd6;">Staff Email</label>
+          <input type="email" id="staffLoginEmail" class="form-control" required autocomplete="email" placeholder="staff@bloomandbitecafe.in">
+        </div>
+        <div class="form-group">
+          <label for="staffLoginPassword" style="color:#e6dfd6;">Password</label>
+          <input type="password" id="staffLoginPassword" class="form-control" required autocomplete="current-password" placeholder="Enter password">
+        </div>
+        <div id="staffLoginFeedback" class="booking_feedback mb-3" role="status" aria-live="polite"></div>
+        <button type="submit" class="bb_btn_primary w-100" id="staffLoginSubmitBtn">Sign In to Staff Floor</button>
+      </form>
+      <div class="text-center mt-3">
+        <a href="{% url 'cafe:home' %}" style="color:#ffbe33;font-size:13px;">&larr; Back to Cafe Website</a>
+      </div>
+    </div>
+  </main>
+
+  <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
+  <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
+  <script src="{% static 'cafe/js/staff.js' %}?v=1"></script>
+</body>
+</html>

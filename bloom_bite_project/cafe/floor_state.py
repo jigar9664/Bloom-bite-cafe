@@ -343,10 +343,13 @@ def join_table_via_qr_and_pin(qr_token: str, raw_pin: str, customer=None):
     ).first()
     if not session:
         raise ValidationError(f"{table.table_label} does not have an active dining session.")
+    if session.status == DiningSession.Status.HOLD:
+        if session.customer_id is not None and (customer is None or session.customer_id != customer.id):
+            raise PermissionError("This table is currently held by another customer.")
     if not session.verify_pin(raw_pin):
         raise ValidationError("Invalid 6-digit dining PIN.")
     if session.status == DiningSession.Status.HOLD:
-        # Joining via physical table QR + PIN activates a held session cleanly
+        # Joining via physical table QR + PIN by the holding customer activates the held session
         session.status = DiningSession.Status.ACTIVE
         session.hold_expires_at = None
         if customer is not None and session.customer is None:

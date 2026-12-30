@@ -3815,6 +3815,78 @@
                 .catch(function () {});
         }
 
+        // Admin Staff Accounts Management (/portal/staff/)
+        function loadAdminStaffAccounts() {
+            var $tb = $("#adminStaffTbody");
+            if (!$tb.length) { return; }
+            apiRequest("GET", "/api/v1/admin/staff/")
+                .then(function (rows) {
+                    $tb.html(
+                        rows.length ? rows.map(function (s) {
+                            var badge = s.is_active
+                                ? '<span class="status_badge is-completed">Active</span>'
+                                : '<span class="status_badge is-cancelled">Inactive</span>';
+                            var toggleLabel = s.is_active ? "Deactivate" : "Activate";
+                            return '' +
+                                '<tr>' +
+                                '  <td><code>' + esc(s.staff_code) + '</code></td>' +
+                                '  <td>' + esc(s.full_name) + '</td>' +
+                                '  <td>' + esc(s.email) + '</td>' +
+                                '  <td>' + esc(s.role) + '</td>' +
+                                '  <td>' + badge + '</td>' +
+                                '  <td><button type="button" class="admin_action_btn" data-toggle-staff="' + s.id + '" data-next-active="' + (!s.is_active) + '">' + toggleLabel + '</button></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="6" class="text-center text-muted py-4">No floor staff accounts yet.</td></tr>'
+                    );
+                })
+                .catch(function (err) {
+                    $tb.html('<tr><td colspan="6" class="text-danger text-center py-3">' + esc(err.message) + '</td></tr>');
+                });
+        }
+
+        if ($("#adminStaffTbody").length) {
+            loadAdminStaffAccounts();
+        }
+        $("#adminStaffRefreshBtn").on("click", loadAdminStaffAccounts);
+
+        $("#adminStaffCreateForm").on("submit", function (e) {
+            e.preventDefault();
+            var $fb = $("#adminStaffFeedback");
+            var $btn = $("#adminStaffSubmitBtn");
+            $fb.removeClass("is-error is-success").text("");
+            var payload = {
+                full_name: $.trim($("#stfFullName").val()),
+                email: $.trim($("#stfEmail").val()).toLowerCase(),
+                phone_no: $.trim($("#stfPhone").val()),
+                role: $("#stfRole").val(),
+                password: $("#stfPassword").val()
+            };
+            $btn.prop("disabled", true).text("Creating...");
+            apiRequest("POST", "/api/v1/admin/staff/", payload)
+                .then(function (created) {
+                    $btn.prop("disabled", false).text("Create Staff Account");
+                    $("#stfFullName, #stfEmail, #stfPhone, #stfPassword").val("");
+                    $fb.addClass("is-success").text("Created staff " + created.staff_code + " (" + created.email + ").");
+                    loadAdminStaffAccounts();
+                    showToast("Staff account created.");
+                })
+                .catch(function (err) {
+                    $btn.prop("disabled", false).text("Create Staff Account");
+                    $fb.addClass("is-error").text(err.message || "Could not create staff account.");
+                });
+        });
+
+        $(document).on("click", "[data-toggle-staff]", function () {
+            var sid = $(this).attr("data-toggle-staff");
+            var nextActive = $(this).attr("data-next-active") === "true";
+            apiRequest("PATCH", "/api/v1/admin/staff/" + sid + "/", { is_active: nextActive })
+                .then(function () {
+                    loadAdminStaffAccounts();
+                    showToast("Staff status updated.");
+                })
+                .catch(function (err) { showToast(err.message); });
+        });
+
         syncAdminSoundIcon();
         if ($("#adminNotifBellBtn").length) {
             loadAdminNotifications();
@@ -3840,7 +3912,79 @@
         $(document).on("click", "#adminSoundToggle", function () {
             adminSoundEnabled = !adminSoundEnabled;
             try { window.localStorage.setItem("bb_admin_sound_enabled", adminSoundEnabled ? "1" : "0"); } catch (e) {}
-            syncAdminSoundIcon();
+            // Admin Staff Accounts Management (/portal/staff/)
+        function loadAdminStaffAccounts() {
+            var $tb = $("#adminStaffTbody");
+            if (!$tb.length) { return; }
+            apiRequest("GET", "/api/v1/admin/staff/")
+                .then(function (rows) {
+                    $tb.html(
+                        rows.length ? rows.map(function (s) {
+                            var badge = s.is_active
+                                ? '<span class="status_badge is-completed">Active</span>'
+                                : '<span class="status_badge is-cancelled">Inactive</span>';
+                            var toggleLabel = s.is_active ? "Deactivate" : "Activate";
+                            return '' +
+                                '<tr>' +
+                                '  <td><code>' + esc(s.staff_code) + '</code></td>' +
+                                '  <td>' + esc(s.full_name) + '</td>' +
+                                '  <td>' + esc(s.email) + '</td>' +
+                                '  <td>' + esc(s.role) + '</td>' +
+                                '  <td>' + badge + '</td>' +
+                                '  <td><button type="button" class="admin_action_btn" data-toggle-staff="' + s.id + '" data-next-active="' + (!s.is_active) + '">' + toggleLabel + '</button></td>' +
+                                '</tr>';
+                        }).join("") : '<tr><td colspan="6" class="text-center text-muted py-4">No floor staff accounts yet.</td></tr>'
+                    );
+                })
+                .catch(function (err) {
+                    $tb.html('<tr><td colspan="6" class="text-danger text-center py-3">' + esc(err.message) + '</td></tr>');
+                });
+        }
+
+        if ($("#adminStaffTbody").length) {
+            loadAdminStaffAccounts();
+        }
+        $("#adminStaffRefreshBtn").on("click", loadAdminStaffAccounts);
+
+        $("#adminStaffCreateForm").on("submit", function (e) {
+            e.preventDefault();
+            var $fb = $("#adminStaffFeedback");
+            var $btn = $("#adminStaffSubmitBtn");
+            $fb.removeClass("is-error is-success").text("");
+            var payload = {
+                full_name: $.trim($("#stfFullName").val()),
+                email: $.trim($("#stfEmail").val()).toLowerCase(),
+                phone_no: $.trim($("#stfPhone").val()),
+                role: $("#stfRole").val(),
+                password: $("#stfPassword").val()
+            };
+            $btn.prop("disabled", true).text("Creating...");
+            apiRequest("POST", "/api/v1/admin/staff/", payload)
+                .then(function (created) {
+                    $btn.prop("disabled", false).text("Create Staff Account");
+                    $("#stfFullName, #stfEmail, #stfPhone, #stfPassword").val("");
+                    $fb.addClass("is-success").text("Created staff " + created.staff_code + " (" + created.email + ").");
+                    loadAdminStaffAccounts();
+                    showToast("Staff account created.");
+                })
+                .catch(function (err) {
+                    $btn.prop("disabled", false).text("Create Staff Account");
+                    $fb.addClass("is-error").text(err.message || "Could not create staff account.");
+                });
+        });
+
+        $(document).on("click", "[data-toggle-staff]", function () {
+            var sid = $(this).attr("data-toggle-staff");
+            var nextActive = $(this).attr("data-next-active") === "true";
+            apiRequest("PATCH", "/api/v1/admin/staff/" + sid + "/", { is_active: nextActive })
+                .then(function () {
+                    loadAdminStaffAccounts();
+                    showToast("Staff status updated.");
+                })
+                .catch(function (err) { showToast(err.message); });
+        });
+
+        syncAdminSoundIcon();
             if (adminSoundEnabled) {
                 playAdminNotificationChime();
                 showToast("Admin notification sound enabled.");

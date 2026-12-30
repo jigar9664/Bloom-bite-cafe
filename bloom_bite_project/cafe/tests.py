@@ -4414,9 +4414,40 @@ class Phase18CFloorApiAndConcurrencyTests(TransactionTestCase):
         )
         self.assertEqual(bypass_resp.status_code, 409)
 
-        # 4. QR + PIN join (wrong PIN rejected, right PIN authorizes Cust 2 to join same session)
+        # 4. QR + PIN hold protection: Customer 2 CANNOT bypass Customer 1's HOLD via QR/PIN (403) or dining_session_id (403)
         t1 = CafeTable.objects.get(pk=table1_id)
         t1.ensure_qr_token()
+        c2_hold_bypass = c2_cl.post(
+            reverse("api_v1:floor_qr_join"),
+            data={"qr_token": t1.qr_token, "pin": hold_data["dining_pin"]},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(c2_hold_bypass.status_code, 403)
+
+        c2_sess_bypass = c2_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "dining_session_id": sess_id,
+                "payment_method": "CASH",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(c2_sess_bypass.status_code, 403)
+
+        # Customer 1 activates their own hold via QR + PIN -> ACTIVE; then wrong PIN is 400 and Customer 2 joining ACTIVE with valid PIN succeeds
+        c1_join = c1_cl.post(
+            reverse("api_v1:floor_qr_join"),
+            data={"qr_token": t1.qr_token, "pin": hold_data["dining_pin"]},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(c1_join.status_code, 200)
+        self.assertEqual(c1_join.json()["status"], "ACTIVE")
+
         bad_join = c2_cl.post(
             reverse("api_v1:floor_qr_join"),
             data={"qr_token": t1.qr_token, "pin": "000000"},
@@ -4622,3 +4653,114 @@ class Phase18CFloorApiAndConcurrencyTests(TransactionTestCase):
             list(pool.map(worker, ["ch1@example.com", "ch2@example.com"]))
 
         self.assertEqual(sorted(statuses), [201, 409])
+
+
+class Phase18DStaffPortalAndAdminStaffTests(TestCase):
+    """Phase 18D: Staff portal routes, admin-only staff CRUD, smart seat, and staff notifications."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+
+    def _csrf(self, cl):
+        r = cl.get(reverse("api_v1:auth_csrf"))
+        self.assertEqual(r.status_code, 200)
+        return cl.cookies["csrftoken"].value
+
+    def test_staff_portal_routes_and_admin_staff_management(self):
+        from django.contrib.auth import get_user_model
+        from cafe.models import Admin, Customer, StaffMember
+
+        User = get_user_model()
+        adm_u = User.objects.create_user(
+            username="adm18d@bloomandbitecafe.in",
+            email="adm18d@bloomandbitecafe.in",
+            password="AdminStrong!12345",
+            is_staff=True,
+        )
+        Admin.objects.create(user=adm_u, employee_code="EMP-18D", role_title="Manager")
+
+        cust_u = User.objects.create_user(
+            username="cust18d@example.com",
+            email="cust18d@example.com",
+            password="CustStrong!12345",
+        )
+        Customer.objects.create(user=cust_u, customer_code="CUST-18D", full_name="Cust 18D", phone_no="9876500099")
+
+        adm_cl = APIClient()
+        cust_cl = APIClient()
+        stf_cl = APIClient()
+
+        # Anonymous access
+        self.assertEqual(stf_cl.get(reverse("cafe:staff_login")).status_code, 200)
+        self.assertEqual(stf_cl.get(reverse("cafe:staff_portal")).status_code, 302)
+
+        # Customer blocked from /staff/ and /portal/staff/
+        c_csrf = self._csrf(cust_cl)
+        self.assertEqual(
+            cust_cl.post(reverse("api_v1:auth_login"), data={"email": "cust18d@example.com", "password": "CustStrong!12345"}, content_type="application/json", HTTP_X_CSRFTOKEN=c_csrf).status_code,
+            200,
+        )
+        self.assertEqual(cust_cl.get(reverse("cafe:staff_portal")).status_code, 403)
+        self.assertEqual(cust_cl.get(reverse("cafe:admin_staff")).status_code, 403)
+
+        # Admin provisions floor staff via /api/v1/admin/staff/
+        a_csrf = self._csrf(adm_cl)
+        self.assertEqual(
+            adm_cl.post(reverse("api_v1:auth_admin_login"), data={"email": "adm18d@bloomandbitecafe.in", "password": "AdminStrong!12345"}, content_type="application/json", HTTP_X_CSRFTOKEN=a_csrf).status_code,
+            200,
+        )
+        self.assertEqual(adm_cl.get(reverse("cafe:admin_staff")).status_code, 200)
+        a_csrf = adm_cl.cookies["csrftoken"].value
+
+        created = adm_cl.post(
+            reverse("api_v1:admin_staff"),
+            data={
+                "full_name": "Floor Staff 18D",
+                "email": "staff18d@bloomandbitecafe.in",
+                "phone_no": "9876541111",
+                "role": "HOST",
+                "password": "StaffStrong!12345",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=a_csrf,
+        )
+        self.assertEqual(created.status_code, 201)
+        staff_id = created.json()["id"]
+        stf_user = User.objects.get(email="staff18d@bloomandbitecafe.in")
+        self.assertFalse(stf_user.is_staff)
+        self.assertFalse(stf_user.is_superuser)
+
+        # Staff logs in -> /staff/ 200, /portal/staff/ 403, smart-seat 201, notifications 200
+        s_csrf = self._csrf(stf_cl)
+        self.assertEqual(
+            stf_cl.post(reverse("api_v1:auth_staff_login"), data={"email": "staff18d@bloomandbitecafe.in", "password": "StaffStrong!12345"}, content_type="application/json", HTTP_X_CSRFTOKEN=s_csrf).status_code,
+            200,
+        )
+        s_csrf = stf_cl.cookies["csrftoken"].value
+        self.assertEqual(stf_cl.get(reverse("cafe:staff_portal")).status_code, 200)
+        self.assertEqual(stf_cl.get(reverse("cafe:admin_staff")).status_code, 403)
+        self.assertEqual(stf_cl.get(reverse("api_v1:admin_staff")).status_code, 403)
+
+        smart = stf_cl.post(
+            reverse("api_v1:staff_table_smart_seat"),
+            data={"guest_count": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(smart.status_code, 201)
+        self.assertEqual(smart.json()["table_capacity"], 2)
+        self.assertEqual(len(smart.json()["dining_pin"]), 6)
+
+        notifs = stf_cl.get(reverse("api_v1:staff_notifications"))
+        self.assertEqual(notifs.status_code, 200)
+
+        # Admin deactivates staff -> immediately blocked from /staff/floor/
+        deact = adm_cl.patch(
+            reverse("api_v1:admin_staff_detail", args=[staff_id]),
+            data={"is_active": False},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=a_csrf,
+        )
+        self.assertEqual(deact.status_code, 200)
+        self.assertFalse(deact.json()["is_active"])
+        self.assertEqual(stf_cl.get(reverse("api_v1:staff_floor")).status_code, 403)

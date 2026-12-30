@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -11,6 +13,8 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+User = get_user_model()
 
 from cafe.floor_state import (
     activate_walkin_session,
@@ -34,14 +38,31 @@ from cafe.models import (
     Notification,
     Order,
     Reservation,
+    StaffMember,
     TableServiceRequest,
     WaitlistEntry,
 )
 
 from .menu_views import ConflictError
 from .notifications import create_notification_once
-from .permissions import IsCafeStaff, IsCustomer
+from .permissions import IsCafeAdmin, IsCafeStaff, IsCustomer
+from .serializers import NotificationSerializer
 from .throttles import AvailabilityRateThrottle, PinVerifyRateThrottle
+
+
+def _notify_active_staff(notification_type: str, title: str, message: str, related_object_id: str, dedupe_prefix: str):
+    staff_users = StaffMember.objects.select_related("user").filter(
+        is_active=True, user__is_active=True, user__is_staff=False, user__is_superuser=False
+    )
+    for st in staff_users:
+        create_notification_once(
+            recipient=st.user,
+            notification_type=notification_type,
+            title=title,
+            message=message,
+            related_object_id=related_object_id,
+            dedupe_key=f"{dedupe_prefix}_stf_{st.user_id}",
+        )
 
 
 def _authorize_session_in_cookie(request, session_id: int) -> None:
@@ -290,6 +311,8 @@ class CustomerQrJoinView(APIView):
         customer = request.user.customer_profile
         try:
             session = join_table_via_qr_and_pin(qr_token=qr_token, raw_pin=pin, customer=customer)
+        except PermissionError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
         except DjangoValidationError as exc:
             msg = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
@@ -380,6 +403,13 @@ class CustomerTableServiceRequestView(APIView):
                     request_type=req_type,
                     note=note,
                 )
+            _notify_active_staff(
+                notification_type=Notification.Type.SYSTEM,
+                title=f"{session.table.table_label}: {req_type.title()}",
+                message=note or f"Customer requested {req_type.lower()} at {session.table.table_label}.",
+                related_object_id=session.session_code,
+                dedupe_prefix=f"staff_srv_{srv.id}",
+            )
 
         return Response(
             {
@@ -781,3 +811,215 @@ class StaffOrderDetailView(APIView):
             )
 
         return Response({"id": order.id, "order_number": order.order_number, "order_status": order.order_status}, status=status.HTTP_200_OK)
+
+
+class StaffSmartSeatView(APIView):
+    """Smart smallest-fit table assignment and seating by guest count."""
+
+    permission_classes = [IsCafeStaff]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        try:
+            guest_count = int(request.data.get("guest_count") or 1)
+        except (TypeError, ValueError):
+            raise DRFValidationError({"guest_count": "Invalid guest_count."})
+        if guest_count < 1:
+            raise DRFValidationError({"guest_count": "guest_count must be at least 1."})
+
+        rec = recommend_smallest_fit_table(guest_count)
+        if not rec:
+            raise ConflictError(
+                detail=f"No available table fits {guest_count} guests right now (or protected by upcoming booking).",
+                code="no_table_available",
+            )
+        try:
+            session, raw_pin = activate_walkin_session(
+                table_id=rec.id,
+                guest_count=guest_count,
+                assigned_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
+            raise ConflictError(detail=msg, code="seat_conflict") from exc
+
+        data = _serialize_session_summary(session)
+        data["dining_pin"] = raw_pin
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class StaffNotificationListView(APIView):
+    """Operational floor staff notifications and unread count."""
+
+    permission_classes = [IsCafeStaff]
+    http_method_names = ["get", "options"]
+
+    def get(self, request):
+        base_qs = Notification.objects.filter(recipient=request.user).order_by("-created_at")
+        unread_count = base_qs.filter(is_read=False).count()
+        items = list(base_qs[:40])
+        return Response(
+            {
+                "unread_count": unread_count,
+                "results": NotificationSerializer(items, many=True).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class StaffNotificationReadView(APIView):
+    """Mark single staff notification read or delete/dismiss it."""
+
+    permission_classes = [IsCafeStaff]
+    http_method_names = ["post", "delete", "options"]
+
+    def post(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
+        if not notif.is_read:
+            notif.is_read = True
+            notif.read_at = notif.read_at or timezone.now()
+            notif.save(update_fields=["is_read", "read_at"])
+        unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        return Response({"notification": NotificationSerializer(notif).data, "unread_count": unread_count}, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
+        notif.delete()
+        unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        return Response({"deleted": True, "unread_count": unread_count}, status=status.HTTP_200_OK)
+
+
+class StaffNotificationReadAllView(APIView):
+    """Mark all unread staff notifications as read."""
+
+    permission_classes = [IsCafeStaff]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        updated = Notification.objects.filter(recipient=request.user, is_read=False).update(
+            is_read=True,
+            read_at=timezone.now(),
+        )
+        return Response({"unread_count": 0, "updated": updated}, status=status.HTTP_200_OK)
+
+
+class AdminStaffListCreateView(APIView):
+    """Admin-only staff account listing and safe non-admin provisioning."""
+
+    permission_classes = [IsCafeAdmin]
+    http_method_names = ["get", "post", "options"]
+
+    def get(self, request):
+        staff_rows = StaffMember.objects.select_related("user").order_by("id")
+        return Response(
+            [
+                {
+                    "id": s.id,
+                    "staff_code": s.staff_code,
+                    "full_name": s.full_name,
+                    "email": s.user.email,
+                    "phone_no": s.phone_no,
+                    "role": s.role,
+                    "is_active": s.is_active,
+                    "created_at": s.created_at.isoformat(),
+                }
+                for s in staff_rows
+            ],
+            status=status.HTTP_200_OK,
+        )
+
+    @transaction.atomic
+    def post(self, request):
+        email = (request.data.get("email") or "").strip().lower()
+        full_name = (request.data.get("full_name") or "").strip()
+        phone_no = (request.data.get("phone_no") or "").strip()[:20]
+        role = (request.data.get("role") or StaffMember.Role.WAITER).strip().upper()
+        password = request.data.get("password") or ""
+        staff_code = (request.data.get("staff_code") or "").strip().upper()
+
+        if not email or "@" not in email:
+            raise DRFValidationError({"email": "Valid staff email is required."})
+        if not full_name:
+            raise DRFValidationError({"full_name": "Full name is required."})
+        if role not in dict(StaffMember.Role.choices):
+            raise DRFValidationError({"role": "Invalid staff role."})
+        if User.objects.filter(email__iexact=email).exists() or User.objects.filter(username__iexact=email).exists():
+            raise ConflictError(detail="A user with this email already exists.", code="duplicate_email")
+
+        user = User(username=email, email=email, is_staff=False, is_superuser=False, is_active=True)
+        try:
+            validate_password(password, user=user)
+        except DjangoValidationError as exc:
+            raise DRFValidationError({"password": "; ".join(exc.messages)}) from exc
+
+        user.set_password(password)
+        user.save()
+
+        if not staff_code:
+            import secrets as _secrets
+            staff_code = f"STF-{_secrets.token_hex(3).upper()}"
+        if StaffMember.objects.filter(staff_code=staff_code).exists():
+            raise ConflictError(detail="Staff code already exists.", code="duplicate_staff_code")
+
+        staff = StaffMember.objects.create(
+            user=user,
+            staff_code=staff_code,
+            full_name=full_name,
+            phone_no=phone_no,
+            role=role,
+            is_active=True,
+        )
+        return Response(
+            {
+                "id": staff.id,
+                "staff_code": staff.staff_code,
+                "full_name": staff.full_name,
+                "email": user.email,
+                "phone_no": staff.phone_no,
+                "role": staff.role,
+                "is_active": staff.is_active,
+                "created_at": staff.created_at.isoformat(),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminStaffDetailView(APIView):
+    """Admin-only staff role update and activation/deactivation."""
+
+    permission_classes = [IsCafeAdmin]
+    http_method_names = ["patch", "options"]
+
+    @transaction.atomic
+    def patch(self, request, pk):
+        staff = get_object_or_404(StaffMember.objects.select_related("user"), pk=pk)
+        if "full_name" in request.data:
+            fn = (request.data.get("full_name") or "").strip()
+            if not fn:
+                raise DRFValidationError({"full_name": "Full name cannot be empty."})
+            staff.full_name = fn
+        if "phone_no" in request.data:
+            staff.phone_no = (request.data.get("phone_no") or "").strip()[:20]
+        if "role" in request.data:
+            role = (request.data.get("role") or "").strip().upper()
+            if role not in dict(StaffMember.Role.choices):
+                raise DRFValidationError({"role": "Invalid staff role."})
+            staff.role = role
+        if "is_active" in request.data:
+            active = bool(request.data.get("is_active"))
+            staff.is_active = active
+            staff.user.is_active = active
+            staff.user.save(update_fields=["is_active"])
+        staff.save()
+        return Response(
+            {
+                "id": staff.id,
+                "staff_code": staff.staff_code,
+                "full_name": staff.full_name,
+                "email": staff.user.email,
+                "phone_no": staff.phone_no,
+                "role": staff.role,
+                "is_active": staff.is_active,
+            },
+            status=status.HTTP_200_OK,
+        )

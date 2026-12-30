@@ -18,6 +18,7 @@ from .auth_views import (
     StaffLoginView,
 )
 from .floor_views import (
+    CustomerFloorHoldReleaseView,
     CustomerFloorHoldView,
     CustomerMyTableView,
     CustomerQrJoinView,
@@ -199,6 +200,7 @@ urlpatterns = [
     # Phase 18C: Smart Floor Management, QR/PIN, Waitlist & Staff Portal APIs
     path("floor/availability/", PublicFloorAvailabilityView.as_view(), name="floor_availability"),
     path("floor/hold/", CustomerFloorHoldView.as_view(), name="floor_hold"),
+    path("floor/hold/release/", CustomerFloorHoldReleaseView.as_view(), name="floor_hold_release"),
     path("floor/qr-join/", CustomerQrJoinView.as_view(), name="floor_qr_join"),
     path("my-table/", CustomerMyTableView.as_view(), name="my_table"),
     path("my-table/service-request/", CustomerTableServiceRequestView.as_view(), name="my_table_service_request"),

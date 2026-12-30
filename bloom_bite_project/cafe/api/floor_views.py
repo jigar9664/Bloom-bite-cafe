@@ -25,6 +25,7 @@ from cafe.floor_state import (
     reconcile_expired_holds,
     recommend_smallest_fit_table,
     regenerate_session_pin,
+    release_customer_hold,
     release_table_to_cleaning,
     request_departure,
     seat_waitlist_entry,
@@ -291,6 +292,25 @@ class CustomerFloorHoldView(APIView):
         payload = _serialize_session_summary(session)
         payload["dining_pin"] = raw_pin  # Issued once at hold creation; never stored plaintext
         return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class CustomerFloorHoldReleaseView(APIView):
+    """Release an unpaid 5-minute HOLD session when the customer changes table or abandons checkout."""
+
+    permission_classes = [IsCustomer]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        customer = request.user.customer_profile
+        session_id = request.data.get("dining_session_id")
+        if not session_id:
+            return Response({"released": False}, status=status.HTTP_200_OK)
+        try:
+            session_id = int(session_id)
+        except (TypeError, ValueError):
+            raise DRFValidationError({"dining_session_id": "Invalid dining_session_id."})
+        released = release_customer_hold(session_id=session_id, customer=customer)
+        return Response({"released": released}, status=status.HTTP_200_OK)
 
 
 class CustomerQrJoinView(APIView):

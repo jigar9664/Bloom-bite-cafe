@@ -1199,6 +1199,8 @@ class DiningSession(models.Model):
 
     LIVE_STATUSES = (Status.HOLD, Status.ACTIVE, Status.DEPARTURE_REQUESTED)
 
+    objects = models.Manager()
+
     session_code = models.CharField(max_length=24, unique=True)
     table = models.ForeignKey(
         CafeTable,

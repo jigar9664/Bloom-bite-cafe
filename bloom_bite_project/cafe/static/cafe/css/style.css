@@ -3923,3 +3923,209 @@ tr.is-long-wait {
 @keyframes bbSpin {
   to { transform: rotate(360deg); }
 }
+
+
+/* Phase 18E — Checkout 16-Table Visual Selector & My Table */
+.bb_co_service_tabs,
+.bb_co_guest_pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bb_co_svc_btn,
+.bb_co_guest_btn {
+  border: 1px solid #d9cbb8;
+  background: #ffffff;
+  color: #1f1b18;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.bb_co_svc_btn.is-active,
+.bb_co_guest_btn.is-active {
+  background: #1f1b18;
+  color: #d4a64a;
+  border-color: #1f1b18;
+}
+
+.bb_co_floor_grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 575.98px) {
+  .bb_co_floor_grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.bb_co_tbl_btn {
+  border: 1.5px solid #e2d6c3;
+  background: #fffdf9;
+  color: #1f1b18;
+  border-radius: 10px;
+  padding: 8px 6px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.bb_co_tbl_btn:hover:not(:disabled) {
+  border-color: #c8963e;
+  transform: translateY(-1px);
+}
+
+.bb_co_tbl_btn.is-recommended:not(.is-selected) {
+  border-color: #c8963e;
+  background: #fff9ec;
+}
+
+.bb_co_tbl_btn.is-selected {
+  background: #1f1b18;
+  color: #ffffff;
+  border-color: #c8963e;
+}
+
+.bb_co_tbl_btn.is-selected .bb_co_tbl_cap,
+.bb_co_tbl_btn.is-selected .bb_co_tbl_st {
+  color: #d4a64a;
+}
+
+.bb_co_tbl_btn.is-disabled,
+.bb_co_tbl_btn:disabled {
+  background: #f3f0eb;
+  color: #938a7e;
+  border-color: #e6dfd5;
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.bb_co_tbl_top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+
+.bb_co_tbl_code {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.bb_co_rec_dot {
+  font-size: 10px;
+  font-weight: 700;
+  background: #c8963e;
+  color: #1f1b18;
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.bb_co_tbl_cap {
+  font-size: 11px;
+  color: #6b6157;
+  margin-top: 2px;
+}
+
+.bb_co_tbl_st {
+  font-size: 11px;
+  font-weight: 600;
+  margin-top: 1px;
+}
+
+.bb_co_hold_bar {
+  background: #fbf7ef;
+  border: 1px solid #e5d7be;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.bb_hold_active_row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bb_hold_warn {
+  color: #8b261d;
+  font-size: 12.5px;
+}
+
+.bb_co_waitlist_box {
+  background: #fff6ea;
+  border: 1px solid #e2b97f;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+
+.bb_mytable_metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  background: #faf6ef;
+  border: 1px solid #ece3d4;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.bb_mytable_actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+
+/* Staff Portal: Desktop matches Admin Panel sidebar+topbar; Mobile keeps bottom nav */
+.staff_side_nav_btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (min-width: 992px) {
+  .staff_portal_body {
+    padding-bottom: 0;
+  }
+
+  .staff_portal_body .staff_bottom_nav {
+    display: none;
+  }
+
+  .staff_portal_body .staff_main {
+    max-width: none;
+    margin: 0;
+    padding: 26px 28px;
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 991.98px) {
+  .staff_portal_body {
+    padding-bottom: 72px;
+  }
+
+  .staff_portal_body .staff_sidebar {
+    display: none;
+  }
+
+  .staff_portal_body .staff_desktop_only {
+    display: none;
+  }
+
+  .staff_portal_body .staff_main {
+    padding: 16px 14px;
+    width: 100%;
+  }
+}

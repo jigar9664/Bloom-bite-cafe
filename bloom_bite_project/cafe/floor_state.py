@@ -167,6 +167,39 @@ def reconcile_expired_holds(table: CafeTable = None) -> int:
 
 
 @transaction.atomic
+def release_customer_hold(session_id: int, customer) -> bool:
+    """Release an unpaid HOLD session owned by `customer` so they can change table or cancel."""
+    session = DiningSession.objects.select_for_update().select_related("table").filter(
+        pk=session_id,
+        customer=customer,
+        status=DiningSession.Status.HOLD,
+    ).first()
+    if not session:
+        return False
+
+    locked_table = CafeTable.objects.select_for_update().get(pk=session.table_id)
+    has_paid_order = Payment.objects.filter(
+        order__dining_session=session,
+        payment_status=Payment.Status.PAID,
+    ).exists()
+    if has_paid_order:
+        session.status = DiningSession.Status.ACTIVE
+        session.hold_expires_at = None
+        session.save()
+        locked_table.floor_status = CafeTable.FloorStatus.OCCUPIED
+        locked_table.save(update_fields=["floor_status"])
+        return False
+
+    session.status = DiningSession.Status.EXPIRED
+    session.closed_at = timezone.now()
+    session.save()
+    if locked_table.floor_status == CafeTable.FloorStatus.HELD:
+        locked_table.floor_status = CafeTable.FloorStatus.AVAILABLE
+        locked_table.save(update_fields=["floor_status"])
+    return True
+
+
+@transaction.atomic
 def create_table_hold(
     table_id: int,
     guest_count: int,

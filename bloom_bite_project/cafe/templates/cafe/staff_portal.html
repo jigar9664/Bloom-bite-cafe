@@ -8,23 +8,27 @@
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png" />
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=32" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=33" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}" rel="stylesheet" />
 </head>
-<body class="staff_portal_body">
-  <header class="staff_topbar">
-    <div class="staff_topbar_brand">
-      <span class="staff_brand_title">Bloom &amp; Bite Cafe</span>
-      <span class="staff_brand_sub">Staff Floor Dashboard</span>
+<body class="staff_portal_body admin_shell_body">
+  <a href="#staffMain" class="skip-link">Skip to content</a>
+
+  <header class="admin_topbar staff_topbar_unified">
+    <div class="admin_topbar_left">
+      <a class="navbar-brand" href="{% url 'cafe:staff_portal' %}">
+        <svg class="brand_logo_mark" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="20" cy="20" r="18.5" stroke="#d49a3a" stroke-width="1.6" fill="rgba(212,154,58,0.12)"/><path d="M12 18h12.5v5.5a6.25 6.25 0 0 1-12.5 0V18Z" stroke="#fffaf2" stroke-width="1.7" stroke-linejoin="round"/><path d="M24.5 19.5h2a2.5 2.5 0 0 1 0 5h-2" stroke="#fffaf2" stroke-width="1.6" stroke-linecap="round"/><path d="M10.5 31h16" stroke="#d49a3a" stroke-width="1.7" stroke-linecap="round"/><path d="M18.2 14.8c0-2.6 2-4.4 4.3-4.6-.2 2.4-1.8 4.4-4.3 4.6Z" fill="#d49a3a"/><path d="M18.2 14.8c-.4-2.1-1.9-3.5-3.9-3.7.2 2 1.6 3.5 3.9 3.7Z" fill="#fffaf2" opacity="0.9"/></svg>
+        <span>Bloom &amp; Bite Cafe</span>
+      </a>
     </div>
-    <div class="staff_topbar_actions">
-      <button type="button" class="staff_icon_btn" id="staffSoundToggle" aria-label="Toggle notification sound" title="Toggle notification sound">
-        <i class="fa fa-volume-off" aria-hidden="true"></i>
-      </button>
+    <div class="admin_topbar_right">
       <div class="staff_notif_wrap">
-        <button type="button" class="staff_icon_btn" id="staffNotifBellBtn" aria-label="Staff notifications" title="Notifications">
+        <button type="button" class="admin_icon_btn" id="staffNotifBellBtn" aria-label="Staff notifications" title="Staff Notifications">
           <i class="fa fa-bell" aria-hidden="true"></i>
-          <span class="staff_badge" id="staffNotifBadge" data-count="0">0</span>
+          <span class="nav-icon-badge" id="staffNotifBadge" data-count="0">0</span>
+        </button>
+        <button type="button" class="admin_icon_btn" id="staffSoundToggle" aria-label="Toggle notification sound" title="Enable/Mute notification sound">
+          <i class="fa fa-volume-off" aria-hidden="true"></i>
         </button>
         <div class="staff_notif_dropdown" id="staffNotifDropdown" hidden>
           <div class="d-flex justify-content-between align-items-center mb-2">
@@ -34,13 +38,56 @@
           <div id="staffNotifList" class="staff_notif_list"></div>
         </div>
       </div>
-      <button type="button" class="admin_action_btn" id="staffRefreshBtn" title="Refresh floor">
+      <button type="button" class="admin_icon_btn" id="staffRefreshBtn" aria-label="Refresh floor" title="Refresh floor">
         <i class="fa fa-refresh" aria-hidden="true"></i>
       </button>
+      <span class="admin_demo_pill staff_desktop_only" title="Authenticated Floor Staff">
+        <span class="dot" aria-hidden="true"></span>
+        Staff Floor
+      </span>
+      <button type="button" class="admin_logout_btn staff_desktop_only" id="staffTopLogoutBtn">Sign Out</button>
+      <a href="{% url 'cafe:home' %}" class="admin_back_link staff_desktop_only">Back to Cafe</a>
     </div>
   </header>
 
-  <main class="staff_main" id="staffMain">
+  <div class="admin_layout staff_layout_shell">
+    <aside class="admin_sidebar staff_sidebar" aria-label="Staff floor navigation">
+      <p class="admin_sidebar_label">Floor Operations</p>
+      <ul class="admin_nav_list">
+        <li>
+          <button type="button" class="admin_nav_link staff_side_nav_btn is-active" data-staff-tab="tables">
+            <i class="fa fa-th-large" aria-hidden="true"></i>
+            <span>Tables &amp; Floor</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="admin_nav_link staff_side_nav_btn" data-staff-tab="orders">
+            <i class="fa fa-cutlery" aria-hidden="true"></i>
+            <span>Kitchen Orders</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="admin_nav_link staff_side_nav_btn" data-staff-tab="requests">
+            <i class="fa fa-hand-paper-o" aria-hidden="true"></i>
+            <span>Service Requests</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="admin_nav_link staff_side_nav_btn" data-staff-tab="waitlist">
+            <i class="fa fa-clock-o" aria-hidden="true"></i>
+            <span>Waiting List</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="admin_nav_link staff_side_nav_btn" data-staff-tab="profile">
+            <i class="fa fa-user" aria-hidden="true"></i>
+            <span>Staff Profile</span>
+          </button>
+        </li>
+      </ul>
+    </aside>
+
+    <main class="admin_main staff_main" id="staffMain">
     <!-- 4 KPI Summary Cards -->
     <section class="staff_kpi_grid" aria-label="Table occupancy summary">
       <div class="staff_kpi_card is-available">
@@ -133,6 +180,7 @@
       </div>
     </section>
   </main>
+  </div>
 
   <!-- Mobile-First Bottom / Tab Navigation -->
   <nav class="staff_bottom_nav" aria-label="Staff dashboard navigation">
@@ -193,6 +241,7 @@
 
   <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
   <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
-  <script src="{% static 'cafe/js/staff.js' %}?v=1"></script>
+  <script src="{% static 'cafe/js/qrcode.min.js' %}?v=1"></script>
+  <script src="{% static 'cafe/js/staff.js' %}?v=3"></script>
 </body>
 </html>

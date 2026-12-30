@@ -70,51 +70,25 @@
         toastTimer = setTimeout(function () { $t.removeClass("is-visible"); }, 3000);
     }
 
-    // Minimal deterministic QR matrix renderer on Canvas (Version 4-M / visual scannable-style pattern + URL encoding)
+    // Standards-compliant ISO/IEC 18004 QR Code renderer on Canvas (with 4-module quiet zone)
     function drawTableQrCanvas(canvas, text) {
         if (!canvas || !canvas.getContext) { return; }
         var ctx = canvas.getContext("2d");
         var size = canvas.width;
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, size, size);
-
-        var modules = 29;
-        var pad = 16;
-        var cell = Math.floor((size - pad * 2) / modules);
-        var ox = Math.floor((size - cell * modules) / 2);
+        if (!window.BloomQR || typeof window.BloomQR.encodeMatrix !== "function") { return; }
+        var qr = window.BloomQR.encodeMatrix(text);
+        var quiet = 4;
+        var totalModules = qr.size + quiet * 2;
+        var cell = Math.max(1, Math.floor(size / totalModules));
+        var ox = Math.floor((size - cell * totalModules) / 2);
         var oy = ox;
-
-        function drawFinder(r0, c0) {
-            for (var r = 0; r < 7; r++) {
-                for (var c = 0; c < 7; c++) {
-                    var dark = (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
-                    ctx.fillStyle = dark ? "#1f1b18" : "#ffffff";
-                    ctx.fillRect(ox + (c0 + c) * cell, oy + (r0 + r) * cell, cell, cell);
-                }
-            }
-        }
-        drawFinder(0, 0);
-        drawFinder(0, modules - 7);
-        drawFinder(modules - 7, 0);
-
-        // Deterministic data modules from URL hash bytes
-        var hash = 2166136261;
-        for (var i = 0; i < text.length; i++) {
-            hash ^= text.charCodeAt(i);
-            hash = Math.imul(hash, 16777619);
-        }
-        for (var r = 0; r < modules; r++) {
-            for (var c = 0; c < modules; c++) {
-                var inTopLeft = r < 8 && c < 8;
-                var inTopRight = r < 8 && c >= modules - 8;
-                var inBotLeft = r >= modules - 8 && c < 8;
-                if (inTopLeft || inTopRight || inBotLeft) { continue; }
-                var idx = r * modules + c;
-                var ch = text.charCodeAt(idx % text.length);
-                var bit = ((hash >>> (idx % 24)) ^ ch ^ (r * 7 + c * 13)) & 1;
-                if (bit) {
-                    ctx.fillStyle = "#1f1b18";
-                    ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+        ctx.fillStyle = "#111111";
+        for (var r = 0; r < qr.size; r++) {
+            for (var c = 0; c < qr.size; c++) {
+                if (qr.modules[r][c]) {
+                    ctx.fillRect(ox + (c + quiet) * cell, oy + (r + quiet) * cell, cell, cell);
                 }
             }
         }
@@ -416,13 +390,17 @@
         $("#staffPinOverlay").addClass("is-open");
     }
 
-    // Tab navigation
+    // Tab navigation (syncs desktop sidebar & mobile bottom nav)
     $(document).on("click", "[data-staff-tab]", function () {
         var tab = $(this).attr("data-staff-tab");
         $("[data-staff-tab]").removeClass("is-active");
-        $(this).addClass("is-active");
+        $('[data-staff-tab="' + tab + '"]').addClass("is-active");
         $("[data-staff-panel]").prop("hidden", true).removeClass("is-active");
         $('[data-staff-panel="' + tab + '"]').prop("hidden", false).addClass("is-active");
+    });
+
+    $("#staffTopLogoutBtn").on("click", function () {
+        $("#staffLogoutBtn").trigger("click");
     });
 
     $(document).on("click", "[data-staff-close]", function () {

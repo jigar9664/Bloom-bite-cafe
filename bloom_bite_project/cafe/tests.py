@@ -4764,3 +4764,77 @@ class Phase18DStaffPortalAndAdminStaffTests(TestCase):
         self.assertEqual(deact.status_code, 200)
         self.assertFalse(deact.json()["is_active"])
         self.assertEqual(stf_cl.get(reverse("api_v1:staff_floor")).status_code, 403)
+
+
+class Phase18ECustomerCheckoutQrMyTableTests(TestCase):
+    """Phase 18E: Customer hold release, ownership, and counter pickup regression tests."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.c1_user = User.objects.create_user(username="cust18e1@bloomandbitecafe.in", email="cust18e1@bloomandbitecafe.in", password="StrongPassword!123")
+        self.c1 = Customer.objects.create(user=self.c1_user, customer_code="C-18E1", full_name="Cust 18E One", phone_no="9876501801", address="Ahmedabad")
+        self.c2_user = User.objects.create_user(username="cust18e2@bloomandbitecafe.in", email="cust18e2@bloomandbitecafe.in", password="StrongPassword!123")
+        self.c2 = Customer.objects.create(user=self.c2_user, customer_code="C-18E2", full_name="Cust 18E Two", phone_no="9876501802", address="Ahmedabad")
+
+    def test_hold_release_ownership_and_counter_pickup(self):
+        cl1 = Client()
+        cl2 = Client()
+        cl1.force_login(self.c1_user)
+        cl2.force_login(self.c2_user)
+        cl1.get(reverse("api_v1:auth_csrf"))
+        cl2.get(reverse("api_v1:auth_csrf"))
+        csrf1 = cl1.cookies["csrftoken"].value
+        csrf2 = cl2.cookies["csrftoken"].value
+
+        tbl = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        hold_res = cl1.post(
+            reverse("api_v1:floor_hold"),
+            data={"table_id": tbl.id, "guest_count": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf1,
+        )
+        self.assertEqual(hold_res.status_code, 201)
+        sess_id = hold_res.json()["id"]
+
+        # Another customer cannot release c1's hold
+        bad_rel = cl2.post(
+            reverse("api_v1:floor_hold_release"),
+            data={"dining_session_id": sess_id},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf2,
+        )
+        self.assertEqual(bad_rel.status_code, 200)
+        self.assertFalse(bad_rel.json()["released"])
+        tbl.refresh_from_db()
+        self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.HELD)
+
+        # c1 releases own hold -> table returns to AVAILABLE so c2 can hold it
+        ok_rel = cl1.post(
+            reverse("api_v1:floor_hold_release"),
+            data={"dining_session_id": sess_id},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf1,
+        )
+        self.assertEqual(ok_rel.status_code, 200)
+        self.assertTrue(ok_rel.json()["released"])
+        tbl.refresh_from_db()
+        self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+        # Counter pickup works without occupying any table
+        item = MenuItem.objects.filter(is_available=True).first()
+        cp_res = cl1.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "COUNTER_PICKUP",
+                "table_id": None,
+                "payment_method": "CASH",
+                "masked_details": "Cash at Counter",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf1,
+        )
+        self.assertEqual(cp_res.status_code, 201)
+        tbl.refresh_from_db()
+        self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.AVAILABLE)

@@ -22,6 +22,21 @@
     var publicFeedback = [];
     var cafeTables = [];
     var eventPackages = [];
+    var floorAvailability = { guest_count: 2, recommended_table_id: null, tables: [] };
+    var checkoutServiceType = "DINE_IN";
+    var checkoutGuestCount = 2;
+    var checkoutSelectedTableId = null;
+    var activeDiningSession = null;
+    var myTableState = { active: false, session: null, service_requests: [] };
+    var customerWaitlist = [];
+    var pendingQrToken = (typeof URLSearchParams !== "undefined")
+        ? (new URLSearchParams(window.location.search).get("table_qr") || "")
+        : "";
+    var checkoutAvailabilityTimer = null;
+    var checkoutHoldTimer = null;
+    var myTableElapsedTimer = null;
+    var checkoutOrderCreatedForHold = false;
+    var floorAvailabilityInFlight = false;
 
     function isDemoEnabled() {
         return window.BB_DEMO_MODE !== false;
@@ -120,6 +135,246 @@
                 return cafeTables;
             })
             .catch(function () { return []; });
+    }
+
+    function formatDurationHMS(isoStart) {
+        if (!isoStart) { return "00:00:00"; }
+        var diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(isoStart)) / 1000));
+        var h = Math.floor(diffSec / 3600);
+        var m = Math.floor((diffSec % 3600) / 60);
+        var s = diffSec % 60;
+        return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    function stopCheckoutTimers() {
+        if (checkoutAvailabilityTimer) {
+            clearInterval(checkoutAvailabilityTimer);
+            checkoutAvailabilityTimer = null;
+        }
+        if (checkoutHoldTimer) {
+            clearInterval(checkoutHoldTimer);
+            checkoutHoldTimer = null;
+        }
+    }
+
+    function fetchMyTable() {
+        if (!currentUser) {
+            myTableState = { active: false, session: null, service_requests: [] };
+            customerWaitlist = [];
+            return Promise.resolve(myTableState);
+        }
+        return Promise.all([
+            fetch("/api/v1/my-table/", { credentials: "same-origin" })
+                .then(function (res) { return res.ok ? res.json() : { active: false, session: null, service_requests: [] }; })
+                .catch(function () { return { active: false, session: null, service_requests: [] }; }),
+            fetch("/api/v1/waitlist/", { credentials: "same-origin" })
+                .then(function (res) { return res.ok ? res.json() : { results: [] }; })
+                .catch(function () { return { results: [] }; })
+        ]).then(function (pair) {
+            myTableState = pair[0] || { active: false, session: null, service_requests: [] };
+            customerWaitlist = (pair[1] && pair[1].results) || [];
+            if (myTableState.active && myTableState.session) {
+                activeDiningSession = myTableState.session;
+                if (activeDiningSession.table_id) {
+                    checkoutSelectedTableId = activeDiningSession.table_id;
+                }
+            } else if (activeDiningSession && activeDiningSession.status !== "HOLD") {
+                activeDiningSession = null;
+            }
+            if ($("#bbActivityOverlay").hasClass("is-open") && activeActivityTab === "table") {
+                renderActivityDrawer();
+            }
+            return myTableState;
+        });
+    }
+
+    function fetchFloorAvailability(guestCount) {
+        if (floorAvailabilityInFlight) { return Promise.resolve(floorAvailability); }
+        floorAvailabilityInFlight = true;
+        var gc = Number(guestCount || checkoutGuestCount || 2);
+        return fetch("/api/v1/floor/availability/?guest_count=" + encodeURIComponent(gc), { credentials: "same-origin" })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (data) {
+                if (data && Array.isArray(data.tables)) {
+                    floorAvailability = data;
+                }
+                return floorAvailability;
+            })
+            .catch(function () { return floorAvailability; })
+            .finally(function () {
+                floorAvailabilityInFlight = false;
+            });
+    }
+
+    function floorStatusBadgeLabel(status) {
+        var map = {
+            AVAILABLE: "Free",
+            HELD: "Held",
+            OCCUPIED: "Occupied",
+            RESERVED: "Reserved",
+            DEPARTURE_REQUESTED: "Departing",
+            CLEANING: "Cleaning"
+        };
+        return map[status] || status || "Free";
+    }
+
+    function renderCheckoutHoldBar() {
+        var $bar = $("#bbCoTableHoldBar");
+        if (!$bar.length) { return; }
+        if (checkoutServiceType !== "DINE_IN") {
+            $bar.hide();
+            return;
+        }
+        $bar.show();
+
+        // Check if activeDiningSession is ACTIVE or DEPARTURE_REQUESTED (e.g. QR+PIN or seated)
+        if (activeDiningSession && (activeDiningSession.status === "ACTIVE" || activeDiningSession.status === "DEPARTURE_REQUESTED")) {
+            $bar.html(
+                '<div class="bb_hold_active_row">' +
+                '  <div>' +
+                '    <strong>' + esc(activeDiningSession.table_label) + ' &middot; Active Session</strong>' +
+                '    <div class="text-muted" style="font-size:12px;">Session <code>' + esc(activeDiningSession.session_code) + '</code> &middot; Orders attach directly to your table.</div>' +
+                '  </div>' +
+                '  <span class="status_badge status_ready">Table Verified</span>' +
+                '</div>'
+            );
+            return;
+        }
+
+        // Check if activeDiningSession is HOLD
+        if (activeDiningSession && activeDiningSession.status === "HOLD") {
+            var expMs = activeDiningSession.hold_expires_at ? Date.parse(activeDiningSession.hold_expires_at) : 0;
+            var remSec = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
+            if (remSec <= 0) {
+                activeDiningSession = null;
+                $bar.html(
+                    '<div class="bb_hold_warn">' +
+                    '  <strong>5-minute hold expired.</strong> Please select an available table and confirm again.' +
+                    '</div>'
+                );
+                fetchFloorAvailability(checkoutGuestCount).then(renderCheckoutFloorGrid);
+                return;
+            }
+            var mm = Math.floor(remSec / 60);
+            var ss = remSec % 60;
+            var timerTxt = (mm < 10 ? "0" : "") + mm + ":" + (ss < 10 ? "0" : "") + ss;
+            var pinTxt = activeDiningSession.dining_pin ? ' &middot; Dining PIN: <code>' + esc(activeDiningSession.dining_pin) + '</code>' : '';
+            $bar.html(
+                '<div class="bb_hold_active_row">' +
+                '  <div>' +
+                '    <strong>' + esc(activeDiningSession.table_label) + ' &middot; Held for You</strong>' +
+                '    <div class="text-muted" style="font-size:12px;">Hold expires in <strong id="bbCoHoldCountdown">' + timerTxt + '</strong>' + pinTxt + '</div>' +
+                '  </div>' +
+                '  <button type="button" class="bb_btn_secondary btn-sm" id="bbReleaseTableHoldBtn">Change Table</button>' +
+                '</div>'
+            );
+            return;
+        }
+
+        var tables = floorAvailability.tables || [];
+        var chosen = null;
+        for (var i = 0; i < tables.length; i++) {
+            if (Number(tables[i].id) === Number(checkoutSelectedTableId)) {
+                chosen = tables[i];
+                break;
+            }
+        }
+        if (!chosen) {
+            $bar.html(
+                '<div class="text-muted" style="font-size:12.5px;">Select any highlighted free table above (recommended smallest fit for ' +
+                esc(checkoutGuestCount) + (Number(checkoutGuestCount) === 1 ? ' guest' : ' guests') + '), then confirm your 5-minute hold.</div>'
+            );
+            return;
+        }
+        $bar.html(
+            '<div class="bb_hold_active_row">' +
+            '  <div>' +
+            '    <strong>' + esc(chosen.table_label) + ' &middot; ' + esc(chosen.capacity) + ' ' + (chosen.capacity === 1 ? 'seat' : 'seats') + '</strong>' +
+            '    <div class="text-muted" style="font-size:12px;">A 5-minute reservation hold begins when you confirm your table.</div>' +
+            '  </div>' +
+            '  <button type="button" class="bb_btn_primary btn-sm" id="bbConfirmTableHoldBtn">Confirm Table &amp; Continue</button>' +
+            '</div>'
+        );
+    }
+
+    function renderCheckoutFloorGrid() {
+        var $grid = $("#bbCoFloorGrid");
+        var $wl = $("#bbCoWaitlistBox");
+        if (!$grid.length) { return; }
+
+        var tables = floorAvailability.tables || [];
+        var recId = floorAvailability.recommended_table_id;
+        var hasSelectableForParty = false;
+
+        // Auto-pick recommended table if nothing chosen yet and no active session
+        if (!activeDiningSession && !checkoutSelectedTableId && recId) {
+            checkoutSelectedTableId = recId;
+        }
+
+        var cardsHtml = tables.map(function (t) {
+            var isOwnSessionTable = activeDiningSession && Number(activeDiningSession.table_id) === Number(t.id);
+            var canSelect = Boolean(t.is_selectable) || isOwnSessionTable;
+            if (t.is_selectable && Number(t.capacity) >= Number(checkoutGuestCount)) {
+                hasSelectableForParty = true;
+            }
+            var isSelected = isOwnSessionTable || (Number(checkoutSelectedTableId) === Number(t.id) && canSelect);
+            var isRec = !activeDiningSession && recId && Number(recId) === Number(t.id) && t.is_selectable;
+            var statusLbl = isOwnSessionTable ? "Yours" : floorStatusBadgeLabel(t.floor_status);
+            var cls = "bb_co_tbl_btn";
+            if (isSelected) { cls += " is-selected"; }
+            if (isRec) { cls += " is-recommended"; }
+            if (!canSelect) { cls += " is-disabled"; }
+            var shortName = "T" + String(t.table_label || t.id).replace(/\D+/g, "");
+            return '' +
+                '<button type="button" class="' + cls + '" data-co-table-id="' + esc(t.id) + '" ' +
+                (canSelect ? '' : 'disabled aria-disabled="true"') +
+                ' title="' + esc(t.table_label + " · " + t.capacity + " seats · " + statusLbl) + '">' +
+                '  <div class="bb_co_tbl_top">' +
+                '    <span class="bb_co_tbl_code">' + esc(shortName) + '</span>' +
+                (isRec ? '<span class="bb_co_rec_dot" title="Recommended">Best</span>' : '') +
+                '  </div>' +
+                '  <div class="bb_co_tbl_cap">' + esc(t.capacity) + (t.capacity === 1 ? ' seat' : ' seats') + '</div>' +
+                '  <div class="bb_co_tbl_st">' + esc(statusLbl) + '</div>' +
+                '</button>';
+        }).join("");
+
+        $grid.html(cardsHtml || '<div class="text-muted" style="font-size:12px;">Loading tables...</div>');
+
+        if ($wl.length) {
+            if (!activeDiningSession && !hasSelectableForParty && tables.length) {
+                var activeWait = (customerWaitlist || []).find(function (w) { return w.status === "WAITING" || w.status === "NOTIFIED"; });
+                if (activeWait) {
+                    $wl.show().html(
+                        '<div class="d-flex justify-content-between align-items-center flex-wrap" style="gap:8px;">' +
+                        '  <div><strong>On Waiting List</strong> &middot; Party of ' + esc(activeWait.guest_count) + ' (' + esc(activeWait.status) + ')</div>' +
+                        '  <button type="button" class="bb_btn_secondary btn-sm" data-cancel-waitlist="' + esc(activeWait.id) + '">Leave Waitlist</button>' +
+                        '</div>'
+                    );
+                } else {
+                    $wl.show().html(
+                        '<div class="d-flex justify-content-between align-items-center flex-wrap" style="gap:8px;">' +
+                        '  <div><strong>No free ' + esc(checkoutGuestCount) + '+ seat table right now.</strong> Join the waiting list or pick Counter Pickup.</div>' +
+                        '  <button type="button" class="bb_btn_secondary btn-sm" id="bbCoJoinWaitlistBtn">Join Waiting List</button>' +
+                        '</div>'
+                    );
+                }
+            } else {
+                $wl.hide();
+            }
+        }
+
+        // Sync hidden #coTable for legacy compatibility
+        if ($("#coTable").length) {
+            if (checkoutServiceType === "COUNTER_PICKUP") {
+                $("#coTable").val("COUNTER_PICKUP");
+            } else if (activeDiningSession && activeDiningSession.table_id) {
+                $("#coTable").val(String(activeDiningSession.table_id));
+            } else if (checkoutSelectedTableId) {
+                $("#coTable").val(String(checkoutSelectedTableId));
+            }
+        }
+
+        renderCheckoutHoldBar();
     }
 
     function fetchCart() {
@@ -345,7 +600,8 @@
             fetchCart(),
             fetchCustomerOrders(),
             fetchCustomerBookings(),
-            fetchCustomerFeedbackData()
+            fetchCustomerFeedbackData(),
+            fetchMyTable()
         ]).then(function () {
             renderSavedBookings();
             var action = pendingAuthAction;
@@ -366,6 +622,11 @@
             } else if (action.type === "booking") {
                 var $bf = $(".booking_form");
                 if ($bf.length) { $bf.trigger("submit"); }
+            } else if (action.type === "qr_join" && action.qrToken) {
+                pendingQrToken = action.qrToken;
+                $("#bbQrPinInput").val("");
+                $("#bbQrJoinFeedback").removeClass("is-success is-error").text("");
+                openOverlay("#bbQrJoinOverlay");
             }
         });
     }
@@ -419,22 +680,31 @@
             '        <label for="coName">Customer Name</label>' +
             '        <input id="coName" type="text" class="form-control" required placeholder="Your full name">' +
             '      </div>' +
-            '      <div class="row">' +
-            '        <div class="col-sm-6 form-group">' +
-            '          <label for="coPhone">Phone Number</label>' +
-            '          <input id="coPhone" type="tel" class="form-control" required placeholder="e.g. 9876543210">' +
+            '      <div class="form-group">' +
+            '        <label for="coPhone">Phone Number</label>' +
+            '        <input id="coPhone" type="tel" class="form-control" required placeholder="e.g. 9876543210">' +
+            '      </div>' +
+            '      <div class="form-group">' +
+            '        <label class="d-block mb-1">Service Type &amp; Table Selection</label>' +
+            '        <div class="bb_co_service_tabs" role="group" aria-label="Service type">' +
+            '          <button type="button" class="bb_co_svc_btn is-active" data-co-service="DINE_IN">Dine-In (Select Table)</button>' +
+            '          <button type="button" class="bb_co_svc_btn" data-co-service="COUNTER_PICKUP">Counter Pickup</button>' +
             '        </div>' +
-            '        <div class="col-sm-6 form-group">' +
-            '          <label for="coTable">Table Number / Pickup</label>' +
-            '          <select id="coTable" class="form-control">' +
-            '            <option value="Table 1">Table 1</option>' +
-            '            <option value="Table 2">Table 2</option>' +
-            '            <option value="Table 3">Table 3</option>' +
-            '            <option value="Table 4">Table 4</option>' +
-            '            <option value="Table 5">Table 5</option>' +
-            '            <option value="Table 6">Table 6</option>' +
-            '            <option value="Counter Pickup">Counter Pickup</option>' +
-            '          </select>' +
+            '        <select id="coTable" class="d-none" aria-hidden="true">' +
+            '          <option value="COUNTER_PICKUP">Counter Pickup</option>' +
+            '        </select>' +
+            '        <div id="bbCoTableSection" class="bb_co_table_section mt-2">' +
+            '          <div class="d-flex justify-content-between align-items-center flex-wrap mb-2" style="gap:8px;">' +
+            '            <span style="font-size:12.5px;font-weight:600;">Party Size:</span>' +
+            '            <div class="bb_co_guest_pills" role="group" aria-label="Party size">' +
+            '              <button type="button" class="bb_co_guest_btn" data-co-guests="1">1 Guest</button>' +
+            '              <button type="button" class="bb_co_guest_btn is-active" data-co-guests="2">2 Guests</button>' +
+            '              <button type="button" class="bb_co_guest_btn" data-co-guests="4">3&ndash;4 Guests</button>' +
+            '            </div>' +
+            '          </div>' +
+            '          <div id="bbCoFloorGrid" class="bb_co_floor_grid" aria-label="16 café tables"></div>' +
+            '          <div id="bbCoTableHoldBar" class="bb_co_hold_bar mt-2"></div>' +
+            '          <div id="bbCoWaitlistBox" class="bb_co_waitlist_box mt-2" style="display:none;"></div>' +
             '        </div>' +
             '      </div>' +
             '      <div class="form-group">' +
@@ -536,6 +806,25 @@
             '    </div>' +
             '    <div class="bb_drawer_body" id="bbNotificationsBody"></div>' +
             '  </div>' +
+            '</div>' +
+
+            /* Table QR & Dining PIN Verification Modal */
+            '<div class="bb_overlay" id="bbQrJoinOverlay" role="dialog" aria-modal="true" aria-labelledby="bbQrJoinTitle">' +
+            '  <div class="bb_dialog" style="max-width:440px;">' +
+            '    <div class="bb_dialog_header">' +
+            '      <h3 id="bbQrJoinTitle">Table QR Check-In</h3>' +
+            '      <button type="button" class="bb_close_btn" data-bb-close aria-label="Close table check-in">&times;</button>' +
+            '    </div>' +
+            '    <p class="text-muted mb-3" style="font-size:13.5px;">Enter the 6-digit Dining PIN shown on your table or provided by Bloom &amp; Bite staff to link your orders to this table.</p>' +
+            '    <form id="bbQrJoinForm" novalidate>' +
+            '      <div class="form-group">' +
+            '        <label for="bbQrPinInput">6-Digit Dining PIN</label>' +
+            '        <input id="bbQrPinInput" type="text" inputmode="numeric" maxlength="6" class="form-control text-center" placeholder="e.g. 482910" style="letter-spacing:0.25em;font-size:20px;font-weight:700;" required>' +
+            '      </div>' +
+            '      <button type="submit" class="bb_btn_primary w-100" id="bbQrJoinSubmitBtn">Verify Table PIN</button>' +
+            '      <div id="bbQrJoinFeedback" class="booking_feedback mt-2" role="status" aria-live="polite"></div>' +
+            '    </form>' +
+            '  </div>' +
             '</div>';
 
         $("body").append(markup);
@@ -548,6 +837,17 @@
     }
 
     function closeOverlays() {
+        var wasCheckoutOpen = $("#bbCheckoutOverlay").hasClass("is-open");
+        stopCheckoutTimers();
+        if (myTableElapsedTimer) {
+            clearInterval(myTableElapsedTimer);
+            myTableElapsedTimer = null;
+        }
+        if (wasCheckoutOpen && activeDiningSession && activeDiningSession.status === "HOLD" && !checkoutOrderCreatedForHold) {
+            var releaseId = activeDiningSession.id;
+            activeDiningSession = null;
+            apiRequest("POST", "/api/v1/floor/hold/release/", { dining_session_id: releaseId }).catch(function () {});
+        }
         $(".bb_overlay").removeClass("is-open");
         $("body").css("overflow", "");
     }
@@ -844,20 +1144,96 @@
     var activeActivityTab = "orders";
     function renderActivityDrawer() {
         var totalBookingsCount = customerReservations.length + customerEvents.length;
+        var hasActiveTable = Boolean(myTableState && myTableState.active && myTableState.session);
         var $body = $("#bbActivityBody");
+        if (myTableElapsedTimer) {
+            clearInterval(myTableElapsedTimer);
+            myTableElapsedTimer = null;
+        }
         var tabsHtml = '' +
             '<div class="bb_tabs">' +
-            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "orders" ? "active" : "") + '" data-act-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> My Orders (' + customerOrders.length + ')</button>' +
-            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "bookings" ? "active" : "") + '" data-act-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> My Bookings (' + totalBookingsCount + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "orders" ? "active" : "") + '" data-act-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> Orders (' + customerOrders.length + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "bookings" ? "active" : "") + '" data-act-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> Bookings (' + totalBookingsCount + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "table" ? "active" : "") + '" data-act-tab="table"><i class="fa fa-coffee" aria-hidden="true"></i> My Table' + (hasActiveTable ? ' &bull;' : '') + '</button>' +
             '</div>';
 
         var content = "";
         if (!currentUser) {
             content = '' +
                 '<div class="bb_record_card text-center">' +
-                '  <p class="text-muted mb-3">Sign in to view your orders, receipts, table reservations, and event bookings.</p>' +
+                '  <p class="text-muted mb-3">Sign in to view your orders, receipts, table session, and bookings.</p>' +
                 '  <button type="button" class="bb_btn_primary btn-sm js-open-account">Login / Sign Up</button>' +
                 '</div>';
+        } else if (activeActivityTab === "table") {
+            if (hasActiveTable) {
+                var sess = myTableState.session;
+                var sessOrders = sess.orders || [];
+                var sessTotal = sessOrders.reduce(function (sum, o) {
+                    return o.order_status === "CANCELLED" ? sum : (sum + Number(o.total_amount || 0));
+                }, 0);
+                var startIso = sess.started_at || sess.created_at;
+                var isDeparting = sess.status === "DEPARTURE_REQUESTED";
+                var reqsHtml = (myTableState.service_requests || []).slice(0, 5).map(function (r) {
+                    return '<div class="d-flex justify-content-between align-items-center py-1" style="border-bottom:1px solid #f1ece4;font-size:12.5px;">' +
+                        '<span><strong>' + esc(r.request_type) + '</strong>' + (r.note ? ' &middot; ' + esc(r.note) : '') + '</span>' +
+                        '<span class="status_badge ' + statusClass(r.status) + '">' + esc(r.status) + '</span>' +
+                        '</div>';
+                }).join("");
+                var sessOrdersHtml = sessOrders.length ? sessOrders.map(function (o) {
+                    return '<div class="d-flex justify-content-between align-items-center py-1" style="border-bottom:1px solid #f1ece4;font-size:12.5px;">' +
+                        '<div><strong>' + esc(o.order_number) + '</strong> &middot; <span class="status_badge ' + statusClass(o.order_status) + '">' + esc(o.order_status) + '</span></div>' +
+                        '<div class="d-flex align-items-center" style="gap:6px;">' +
+                        '  <strong>' + formatINR(o.total_amount) + '</strong>' +
+                        '  <button type="button" class="bb_btn_secondary btn-sm" data-view-receipt="' + esc(o.id) + '" style="padding:2px 8px;font-size:11px;">Receipt</button>' +
+                        '</div>' +
+                        '</div>';
+                }).join("") : '<p class="text-muted mb-0" style="font-size:12.5px;">No orders placed in this dining session yet.</p>';
+
+                content = '' +
+                    '<div class="bb_record_card">' +
+                    '  <div class="d-flex justify-content-between align-items-center mb-2">' +
+                    '    <div><strong>' + esc(sess.table_label) + ' &middot; ' + esc(sess.capacity || "") + ' seats</strong><div class="text-muted" style="font-size:12px;">Session <code>' + esc(sess.session_code) + '</code></div></div>' +
+                    '    <span class="status_badge ' + (isDeparting ? 'is-preparing' : 'is-confirmed') + '">' + esc(isDeparting ? 'DEPARTURE REQUESTED' : sess.status) + '</span>' +
+                    '  </div>' +
+                    '  <div class="bb_mytable_metrics">' +
+                    '    <div><span class="text-muted" style="font-size:11.5px;display:block;">Dining Time</span><strong id="bbMyTableElapsed">' + esc(formatDurationHMS(startIso)) + '</strong></div>' +
+                    '    <div><span class="text-muted" style="font-size:11.5px;display:block;">Session Total</span><strong>' + formatINR(sessTotal) + '</strong></div>' +
+                    '  </div>' +
+                    '  <div class="bb_mytable_actions mt-3">' +
+                    '    <button type="button" class="bb_btn_primary btn-sm" id="bbMyTableOrderMoreBtn">Order More</button>' +
+                    '    <button type="button" class="bb_btn_secondary btn-sm" data-table-svc="WATER">Request Water</button>' +
+                    '    <button type="button" class="bb_btn_secondary btn-sm" data-table-svc="ASSISTANCE">Call Staff</button>' +
+                    '    <button type="button" class="bb_btn_secondary btn-sm" data-table-svc="DEPARTURE" ' + (isDeparting ? 'disabled' : '') + '>' + (isDeparting ? 'Departure Requested' : 'Finish Dining') + '</button>' +
+                    '  </div>' +
+                    (isDeparting ? '<p class="text-muted mt-2 mb-0" style="font-size:12px;">Staff will confirm your departure and release the table.</p>' : '') +
+                    '</div>' +
+                    '<div class="bb_record_card">' +
+                    '  <strong class="d-block mb-2" style="font-size:13.5px;">Session Orders (' + sessOrders.length + ')</strong>' +
+                    sessOrdersHtml +
+                    '</div>' +
+                    (reqsHtml ? ('<div class="bb_record_card"><strong class="d-block mb-2" style="font-size:13.5px;">Service Requests</strong>' + reqsHtml + '</div>') : '');
+
+                myTableElapsedTimer = setInterval(function () {
+                    var $el = $("#bbMyTableElapsed");
+                    if ($el.length && !document.hidden) {
+                        $el.text(formatDurationHMS(startIso));
+                    }
+                }, 1000);
+            } else {
+                var wlHtml = (customerWaitlist || []).filter(function (w) { return w.status === "WAITING" || w.status === "NOTIFIED"; }).map(function (w) {
+                    return '<div class="bb_record_card d-flex justify-content-between align-items-center">' +
+                        '<div><strong>Waiting List &middot; Party of ' + esc(w.guest_count) + '</strong><div class="text-muted" style="font-size:12px;">Status: ' + esc(w.status) + (w.assigned_table_label ? ' &middot; Assigned ' + esc(w.assigned_table_label) : '') + '</div></div>' +
+                        '<button type="button" class="bb_btn_secondary btn-sm" data-cancel-waitlist="' + esc(w.id) + '">Cancel</button>' +
+                        '</div>';
+                }).join("");
+                content = '' +
+                    '<div class="bb_record_card text-center">' +
+                    '  <p class="text-muted mb-2">You do not have an active dine-in table session right now.</p>' +
+                    '  <p class="text-muted mb-3" style="font-size:12.5px;">Select a table during checkout or scan a table QR code to check in with your 6-digit PIN.</p>' +
+                    '  <a href="/menu/" class="bb_btn_primary btn-sm">Browse Menu</a>' +
+                    '</div>' +
+                    wlHtml;
+            }
         } else if (activeActivityTab === "orders") {
             content = customerOrders.length
                 ? customerOrders.map(function (ord) {
@@ -2076,11 +2452,25 @@
                     fetchCustomerOrders(),
                     fetchCustomerBookings(),
                     fetchCustomerNotifications(),
-                    fetchCustomerFeedbackData()
+                    fetchCustomerFeedbackData(),
+                    fetchMyTable()
                 ]);
             }).then(function () {
                 renderSavedBookings();
                 renderFeedbackList();
+                if (pendingQrToken) {
+                    if (currentUser) {
+                        $("#bbQrPinInput").val("");
+                        $("#bbQrJoinFeedback").removeClass("is-success is-error").text("");
+                        openOverlay("#bbQrJoinOverlay");
+                    } else {
+                        pendingAuthAction = { type: "qr_join", qrToken: pendingQrToken };
+                        activeAccountTab = "login";
+                        renderAccountModal();
+                        openOverlay("#bbAccountOverlay");
+                        showToast("Sign in to verify your table dining PIN.");
+                    }
+                }
             });
         }
 
@@ -2103,7 +2493,8 @@
             fetchCurrentUser().then(function () {
                 return Promise.all([
                     fetchCustomerOrders(),
-                    fetchCustomerBookings()
+                    fetchCustomerBookings(),
+                    fetchMyTable()
                 ]);
             }).then(function () {
                 renderActivityDrawer();
@@ -2132,7 +2523,11 @@
 
         $(document).on("click", "[data-act-tab]", function () {
             activeActivityTab = $(this).attr("data-act-tab") || "orders";
-            renderActivityDrawer();
+            if (activeActivityTab === "table" && currentUser) {
+                fetchMyTable().then(renderActivityDrawer);
+            } else {
+                renderActivityDrawer();
+            }
         });
 
         $(document).on("click", "[data-notif-goto]", function (e) {
@@ -2391,17 +2786,230 @@
             if (!items.length) { return; }
             appliedCouponCode = "";
             appliedCouponDiscount = "0.00";
+            checkoutOrderCreatedForHold = false;
             $("#coCouponInput").val("");
             $("#coRemoveCouponBtn").hide();
             $("#coCouponFeedback").removeClass("is-success is-error").text("");
             $("#coName").val(currentUser ? currentUser.full_name : "");
             $("#coPhone").val(currentUser ? (currentUser.phone_no || "") : "");
             $("#bbCheckoutFeedback").removeClass("is-success is-error").text("");
+            checkoutServiceType = "DINE_IN";
+            $("[data-co-service]").removeClass("is-active");
+            $('[data-co-service="DINE_IN"]').addClass("is-active");
+            $("#bbCoTableSection").show();
             refreshCheckoutSummary();
             loadEligibleCoupons();
             $("#coMethod").trigger("change");
             openOverlay("#bbCheckoutOverlay");
+
+            stopCheckoutTimers();
+            fetchMyTable().then(function () {
+                return fetchFloorAvailability(checkoutGuestCount);
+            }).then(function () {
+                renderCheckoutFloorGrid();
+            });
+
+            checkoutAvailabilityTimer = setInterval(function () {
+                if (document.hidden || !$("#bbCheckoutOverlay").hasClass("is-open") || checkoutServiceType !== "DINE_IN") {
+                    return;
+                }
+                fetchFloorAvailability(checkoutGuestCount).then(renderCheckoutFloorGrid);
+            }, 5000);
+
+            checkoutHoldTimer = setInterval(function () {
+                if (document.hidden || !$("#bbCheckoutOverlay").hasClass("is-open")) {
+                    return;
+                }
+                if (activeDiningSession && activeDiningSession.status === "HOLD") {
+                    renderCheckoutHoldBar();
+                }
+            }, 1000);
         }
+
+        $(document).on("click", "[data-co-service]", function () {
+            checkoutServiceType = $(this).attr("data-co-service") || "DINE_IN";
+            $("[data-co-service]").removeClass("is-active");
+            $(this).addClass("is-active");
+            if (checkoutServiceType === "COUNTER_PICKUP") {
+                $("#bbCoTableSection").hide();
+                $("#coTable").val("COUNTER_PICKUP");
+            } else {
+                $("#bbCoTableSection").show();
+                fetchFloorAvailability(checkoutGuestCount).then(renderCheckoutFloorGrid);
+            }
+        });
+
+        $(document).on("click", "[data-co-guests]", function () {
+            checkoutGuestCount = Number($(this).attr("data-co-guests") || 2);
+            $("[data-co-guests]").removeClass("is-active");
+            $(this).addClass("is-active");
+            if (!activeDiningSession) {
+                checkoutSelectedTableId = null;
+            }
+            fetchFloorAvailability(checkoutGuestCount).then(renderCheckoutFloorGrid);
+        });
+
+        $(document).on("click", "[data-co-table-id]", function () {
+            if ($(this).prop("disabled")) { return; }
+            if (activeDiningSession && activeDiningSession.status === "HOLD") {
+                showToast("Click Change Table first to switch from your held table.");
+                return;
+            }
+            if (activeDiningSession && (activeDiningSession.status === "ACTIVE" || activeDiningSession.status === "DEPARTURE_REQUESTED")) {
+                showToast("Your order is linked to your active table session.");
+                return;
+            }
+            checkoutSelectedTableId = Number($(this).attr("data-co-table-id"));
+            renderCheckoutFloorGrid();
+        });
+
+        $(document).on("click", "#bbConfirmTableHoldBtn", function () {
+            var $btn = $(this);
+            var $fb = $("#bbCheckoutFeedback");
+            if (!checkoutSelectedTableId) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please select an available table first.");
+                return;
+            }
+            $btn.prop("disabled", true).text("Reserving Table...");
+            $fb.removeClass("is-success is-error").text("");
+            apiRequest("POST", "/api/v1/floor/hold/", {
+                table_id: checkoutSelectedTableId,
+                guest_count: checkoutGuestCount
+            }).then(function (sess) {
+                activeDiningSession = sess;
+                checkoutSelectedTableId = sess.table_id;
+                showToast(sess.table_label + " held for 5 minutes.");
+                return fetchFloorAvailability(checkoutGuestCount);
+            }).then(function () {
+                renderCheckoutFloorGrid();
+            }).catch(function (err) {
+                $fb.removeClass("is-success").addClass("is-error").text(err.message || "Could not hold table.");
+                fetchFloorAvailability(checkoutGuestCount).then(renderCheckoutFloorGrid);
+            }).finally(function () {
+                $btn.prop("disabled", false).text("Confirm Table & Continue");
+            });
+        });
+
+        $(document).on("click", "#bbReleaseTableHoldBtn", function () {
+            if (!activeDiningSession || activeDiningSession.status !== "HOLD") { return; }
+            var $btn = $(this);
+            $btn.prop("disabled", true).text("Releasing...");
+            apiRequest("POST", "/api/v1/floor/hold/release/", { dining_session_id: activeDiningSession.id })
+                .then(function () {
+                    activeDiningSession = null;
+                    checkoutSelectedTableId = null;
+                    showToast("Table hold released.");
+                    return fetchFloorAvailability(checkoutGuestCount);
+                })
+                .then(renderCheckoutFloorGrid)
+                .catch(function (err) {
+                    showToast(err.message || "Unable to release table hold.");
+                });
+        });
+
+        $(document).on("click", "#bbCoJoinWaitlistBtn", function () {
+            var $btn = $(this);
+            $btn.prop("disabled", true).text("Joining...");
+            apiRequest("POST", "/api/v1/waitlist/", { guest_count: checkoutGuestCount })
+                .then(function () {
+                    showToast("Added to waiting list for " + checkoutGuestCount + " guests.");
+                    return fetchMyTable();
+                })
+                .then(renderCheckoutFloorGrid)
+                .catch(function (err) {
+                    showToast(err.message || "Could not join waiting list.");
+                })
+                .finally(function () {
+                    $btn.prop("disabled", false).text("Join Waiting List");
+                });
+        });
+
+        $(document).on("click", "[data-cancel-waitlist]", function () {
+            var wid = Number($(this).attr("data-cancel-waitlist"));
+            apiRequest("POST", "/api/v1/waitlist/" + wid + "/cancel/", {})
+                .then(function () {
+                    showToast("Removed from waiting list.");
+                    return fetchMyTable();
+                })
+                .then(function () {
+                    if ($("#bbCheckoutOverlay").hasClass("is-open")) { renderCheckoutFloorGrid(); }
+                    if ($("#bbActivityOverlay").hasClass("is-open")) { renderActivityDrawer(); }
+                })
+                .catch(function (err) { showToast(err.message || "Unable to cancel waitlist."); });
+        });
+
+        $(document).on("submit", "#bbQrJoinForm", function (e) {
+            e.preventDefault();
+            var $fb = $("#bbQrJoinFeedback");
+            var $btn = $("#bbQrJoinSubmitBtn");
+            var pin = $.trim($("#bbQrPinInput").val());
+            if (!/^\d{6}$/.test(pin)) {
+                $fb.removeClass("is-success").addClass("is-error").text("Enter a valid 6-digit numeric PIN.");
+                return;
+            }
+            if (!pendingQrToken) {
+                $fb.removeClass("is-success").addClass("is-error").text("Missing table QR token.");
+                return;
+            }
+            $btn.prop("disabled", true).text("Verifying...");
+            apiRequest("POST", "/api/v1/floor/qr-join/", { qr_token: pendingQrToken, pin: pin })
+                .then(function (sess) {
+                    activeDiningSession = sess;
+                    checkoutServiceType = "DINE_IN";
+                    checkoutSelectedTableId = sess.table_id;
+                    pendingQrToken = "";
+                    if (window.history && window.history.replaceState) {
+                        var cleanUrl = window.location.pathname;
+                        window.history.replaceState({}, document.title, cleanUrl);
+                    }
+                    return fetchMyTable().then(function () {
+                        closeOverlays();
+                        activeActivityTab = "table";
+                        renderActivityDrawer();
+                        openOverlay("#bbActivityOverlay");
+                        showToast("Checked in at " + sess.table_label + "!");
+                    });
+                })
+                .catch(function (err) {
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message || "Invalid PIN or table session.");
+                })
+                .finally(function () {
+                    $btn.prop("disabled", false).text("Verify Table PIN");
+                });
+        });
+
+        $(document).on("click", "[data-table-svc]", function () {
+            var reqType = $(this).attr("data-table-svc");
+            var $btn = $(this);
+            $btn.prop("disabled", true);
+            apiRequest("POST", "/api/v1/my-table/service-request/", { request_type: reqType })
+                .then(function () {
+                    var msgMap = {
+                        WATER: "Water request sent to staff.",
+                        ASSISTANCE: "Staff assistance requested.",
+                        DEPARTURE: "Departure requested. Staff will release your table shortly."
+                    };
+                    showToast(msgMap[reqType] || "Request sent.");
+                    return fetchMyTable();
+                })
+                .then(renderActivityDrawer)
+                .catch(function (err) {
+                    showToast(err.message || "Could not send request.");
+                })
+                .finally(function () {
+                    $btn.prop("disabled", false);
+                });
+        });
+
+        $(document).on("click", "#bbMyTableOrderMoreBtn", function () {
+            closeOverlays();
+            if ($("#menuGrid").length) {
+                var el = document.getElementById("menu");
+                if (el && el.scrollIntoView) { el.scrollIntoView({ behavior: "smooth" }); }
+            } else {
+                window.location.href = "/menu/";
+            }
+        });
 
         $(document).on("click", "[data-pick-coupon]", function () {
             var code = $(this).attr("data-pick-coupon");
@@ -2543,6 +3151,7 @@
                                 razorpay_signature: rzpResp.razorpay_signature
                             })
                                 .then(function (verifyResp) {
+                                    fetchMyTable();
                                     fetchCustomerOrders().then(function () {
                                         if (typeof onAfterUpdate === "function") { onAfterUpdate(); }
                                     });
@@ -2655,8 +3264,12 @@
                 $fb.removeClass("is-success").addClass("is-error").text("Please sign in to place an order.");
                 return;
             }
-            var tableVal = $("#coTable").val() || "COUNTER_PICKUP";
-            var isCounter = tableVal === "COUNTER_PICKUP";
+            var isCounter = checkoutServiceType === "COUNTER_PICKUP";
+            if (!isCounter && !activeDiningSession) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please confirm your selected table to lock a 5-minute hold before paying.");
+                return;
+            }
+            var tableVal = isCounter ? "COUNTER_PICKUP" : String(activeDiningSession.table_id);
             var method = $("#coMethod").val();
             var items = directCheckoutItem
                 ? [directCheckoutItem]
@@ -2688,6 +3301,7 @@
             var payload = {
                 service_type: isCounter ? "COUNTER_PICKUP" : "DINE_IN",
                 table_id: isCounter ? null : Number(tableVal),
+                dining_session_id: isCounter ? null : Number(activeDiningSession.id),
                 payment_method: apiMethod,
                 masked_details: paymentDetail,
                 coupon_code: appliedCouponCode || ""
@@ -2703,6 +3317,7 @@
 
             apiRequest("POST", "/api/v1/orders/", payload)
                 .then(function (order) {
+                    checkoutOrderCreatedForHold = true;
                     if (isDirect) {
                         directCheckoutItem = null;
                     } else {
@@ -2710,6 +3325,7 @@
                         updateCartBadge();
                     }
                     fetchCustomerOrders();
+                    fetchMyTable();
 
                     if (Number(order.total_amount || 0) <= 0) {
                         $fb.removeClass("is-error").addClass("is-success").html(

@@ -11,8 +11,10 @@ from cafe.models import (
     Customer,
     EventBooking,
     EventPackage,
+    Feedback,
     MenuCategory,
     MenuItem,
+    Notification,
     Order,
     OrderItem,
     Payment,
@@ -386,3 +388,91 @@ class EventBookingCreateSerializer(serializers.Serializer):
 
 class AdminBookingStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=Reservation.Status.choices)
+
+
+class PublicFeedbackSerializer(serializers.ModelSerializer):
+    author_display_name = serializers.SerializerMethodField()
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+
+    class Meta:
+        model = Feedback
+        fields = [
+            "id",
+            "feedback_code",
+            "author_display_name",
+            "order_number",
+            "rating",
+            "review",
+            "created_at",
+        ]
+
+    def get_author_display_name(self, obj) -> str:
+        parts = (obj.customer.full_name or "Guest").strip().split()
+        if len(parts) >= 2:
+            return f"{parts[0]} {parts[-1][0].upper()}."
+        return parts[0] if parts else "Guest"
+
+
+class CustomerFeedbackSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+
+    class Meta:
+        model = Feedback
+        fields = [
+            "id",
+            "feedback_code",
+            "order",
+            "order_number",
+            "rating",
+            "review",
+            "is_published",
+            "created_at",
+        ]
+
+
+class FeedbackCreateSerializer(serializers.Serializer):
+    order_id = serializers.IntegerField(min_value=1)
+    rating = serializers.IntegerField(min_value=1, max_value=5)
+    review = serializers.CharField(max_length=1000)
+
+    def validate_review(self, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Please write a short review before submitting.")
+        return cleaned
+
+
+class AdminFeedbackSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    order_number = serializers.CharField(source="order.order_number", read_only=True)
+
+    class Meta:
+        model = Feedback
+        fields = [
+            "id",
+            "feedback_code",
+            "customer_name",
+            "order_number",
+            "rating",
+            "review",
+            "is_published",
+            "created_at",
+        ]
+
+
+class AdminFeedbackModerationSerializer(serializers.Serializer):
+    is_published = serializers.BooleanField()
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = [
+            "id",
+            "notification_type",
+            "title",
+            "message",
+            "is_read",
+            "related_object_id",
+            "created_at",
+        ]

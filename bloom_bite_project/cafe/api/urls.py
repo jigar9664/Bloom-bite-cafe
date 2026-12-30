@@ -48,6 +48,16 @@ from .booking_views import (
     PublicBookingAvailabilityView,
     PublicEventPackageListView,
 )
+from .feedback_notification_views import (
+    AdminFeedbackDetailView,
+    AdminFeedbackListView,
+    CustomerEligibleFeedbackOrdersView,
+    CustomerFeedbackListCreateView,
+    CustomerNotificationListView,
+    CustomerNotificationReadAllView,
+    CustomerNotificationReadView,
+    PublicFeedbackListView,
+)
 from .views import HealthCheckView
 
 app_name = "api_v1"
@@ -98,4 +108,13 @@ urlpatterns = [
     path("admin/reservations/<int:pk>/", AdminReservationDetailView.as_view(), name="admin_reservation_detail"),
     path("admin/events/", AdminEventBookingListView.as_view(), name="admin_events"),
     path("admin/events/<int:pk>/", AdminEventBookingDetailView.as_view(), name="admin_event_detail"),
+    # Feedback & Notifications
+    path("feedback/public/", PublicFeedbackListView.as_view(), name="feedback_public"),
+    path("feedback/eligible-orders/", CustomerEligibleFeedbackOrdersView.as_view(), name="feedback_eligible_orders"),
+    path("feedback/", CustomerFeedbackListCreateView.as_view(), name="feedback"),
+    path("admin/feedback/", AdminFeedbackListView.as_view(), name="admin_feedback"),
+    path("admin/feedback/<int:pk>/", AdminFeedbackDetailView.as_view(), name="admin_feedback_detail"),
+    path("notifications/", CustomerNotificationListView.as_view(), name="notifications"),
+    path("notifications/<int:pk>/read/", CustomerNotificationReadView.as_view(), name="notification_read"),
+    path("notifications/read-all/", CustomerNotificationReadAllView.as_view(), name="notifications_read_all"),
 ]

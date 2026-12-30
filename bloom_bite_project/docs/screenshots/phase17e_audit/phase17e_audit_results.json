@@ -1,0 +1,246 @@
+{
+  "checks": [
+    {
+      "name": "Public page /",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Public page /menu/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Public page /book/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Public page /faq/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Public page /about/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Registration OTP step shown",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Registration OTP email captured in outbox",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Customer OTP registration & auto-login",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Change password toggle",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Forgot Password OTP email captured",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Forgot Password reset redirects to Login",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Customer login after password reset",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Admin page /portal/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/orders/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/menu/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/markups/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/coupons/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/payments/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/reservations/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/events/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/customers/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/feedback/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Admin page /portal/reports/",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "Menu 3-column desktop grid (1440px)",
+      "passed": true,
+      "detail": "cols=3"
+    },
+    {
+      "name": "Customer Cash order placed",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Admin live order queue quick transitions",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Customer receives order status notification",
+      "passed": true,
+      "detail": "badge=4"
+    },
+    {
+      "name": "Customer notification auto-marked read on view",
+      "passed": true,
+      "detail": "badge_after=0"
+    },
+    {
+      "name": "Customer My Activity shows Completed order",
+      "passed": true,
+      "detail": "   My Orders (1)   My Bookings (0)      ORD-81AF62 \u00b7 Table 1 \u00b7 2026-12-30    COMPLETED    1x Espresso  Preparing  Ready "
+    },
+    {
+      "name": "Customer booking -> Admin confirm -> Customer sees CONFIRMED",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "No horizontal overflow at 375px",
+      "passed": true,
+      "detail": "overflow=0"
+    },
+    {
+      "name": "No horizontal overflow at 768px",
+      "passed": true,
+      "detail": "overflow=0"
+    },
+    {
+      "name": "No horizontal overflow at 1024px",
+      "passed": true,
+      "detail": "overflow=0"
+    },
+    {
+      "name": "No horizontal overflow at 1440px",
+      "passed": true,
+      "detail": "overflow=0"
+    },
+    {
+      "name": "No horizontal overflow at 1920px",
+      "passed": true,
+      "detail": "overflow=0"
+    },
+    {
+      "name": "Zero customer console errors",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "Zero admin console errors",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "Zero customer HTTP >=400 errors",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "name": "Zero admin HTTP >=400 errors",
+      "passed": true,
+      "detail": "[]"
+    }
+  ],
+  "perf_matrix": [
+    {
+      "overflow": 0,
+      "lcpMs": 208,
+      "cls": 0.0298,
+      "fps": 60,
+      "dropped": 0,
+      "inpMs": 16,
+      "width": 375
+    },
+    {
+      "overflow": 0,
+      "lcpMs": 260,
+      "cls": 0.0308,
+      "fps": 60,
+      "dropped": 0,
+      "inpMs": 17,
+      "width": 768
+    },
+    {
+      "overflow": 0,
+      "lcpMs": 248,
+      "cls": 0.0259,
+      "fps": 60,
+      "dropped": 0,
+      "inpMs": 17,
+      "width": 1024
+    },
+    {
+      "overflow": 0,
+      "lcpMs": 256,
+      "cls": 0.0466,
+      "fps": 60,
+      "dropped": 0,
+      "inpMs": 17,
+      "width": 1440
+    },
+    {
+      "overflow": 0,
+      "lcpMs": 256,
+      "cls": 0.0152,
+      "fps": 60,
+      "dropped": 0,
+      "inpMs": 17,
+      "width": 1920
+    }
+  ]
+}

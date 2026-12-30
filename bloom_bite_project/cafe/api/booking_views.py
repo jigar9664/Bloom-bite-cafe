@@ -20,6 +20,7 @@ from ..models import (
     _validate_cafe_hours,
     _windows_conflict,
 )
+from .email_queue import queue_event_booking_email, queue_reservation_email
 from .menu_views import ConflictError
 from .notifications import notify_active_admins
 from .permissions import IsCafeAdmin, IsCustomer
@@ -308,6 +309,7 @@ class CustomerReservationListCreateView(APIView):
                     related_object_id=reservation.reservation_code,
                     dedupe_prefix=f"admin_res_req_{reservation.id}",
                 )
+                queue_reservation_email(reservation, "REQUESTED")
         except DjangoValidationError as exc:
             msg = _format_django_validation_error(exc)
             if "overlaps" in msg.lower() or "conflict" in msg.lower() or "full-lounge" in msg.lower():
@@ -350,6 +352,7 @@ class CustomerReservationCancelView(APIView):
                 related_object_id=reservation.reservation_code,
                 dedupe_prefix=f"admin_res_cancel_{reservation.id}",
             )
+            queue_reservation_email(reservation, "CANCELLED")
 
         return Response(ReservationSerializer(reservation).data, status=status.HTTP_200_OK)
 
@@ -483,6 +486,7 @@ class CustomerEventBookingCancelView(APIView):
                 related_object_id=booking.booking_code,
                 dedupe_prefix=f"admin_evt_cancel_{booking.id}",
             )
+            queue_event_booking_email(booking, "CANCELLED")
 
         return Response(EventBookingSerializer(booking).data, status=status.HTTP_200_OK)
 
@@ -539,6 +543,8 @@ class AdminReservationDetailView(APIView):
                         message=f"{reservation.table.table_label} · {reservation.get_status_display()}.",
                         related_object_id=reservation.reservation_code,
                     )
+                    if new_status in {Reservation.Status.CONFIRMED, Reservation.Status.CANCELLED}:
+                        queue_reservation_email(reservation, new_status)
         except DjangoValidationError as exc:
             msg = _format_django_validation_error(exc)
             if "overlaps" in msg.lower() or "conflict" in msg.lower():
@@ -600,6 +606,8 @@ class AdminEventBookingDetailView(APIView):
                         message=f"{booking.package.name} · {booking.get_booking_status_display()}.",
                         related_object_id=booking.booking_code,
                     )
+                    if new_status in {EventBooking.Status.CONFIRMED, EventBooking.Status.CANCELLED}:
+                        queue_event_booking_email(booking, new_status)
         except DjangoValidationError as exc:
             msg = _format_django_validation_error(exc)
             if "overlaps" in msg.lower() or "conflict" in msg.lower():

@@ -25,6 +25,11 @@ from cafe.models import (
     Payment,
 )
 
+from .email_queue import (
+    queue_order_placed_email,
+    queue_order_status_email,
+    queue_payment_confirmed_email,
+)
 from .menu_views import ConflictError
 from .notifications import create_notification_once, notify_active_admins
 from .permissions import IsCafeAdmin, IsCustomer
@@ -324,6 +329,7 @@ class CustomerOrderListCreateView(APIView):
                 related_object_id=order.order_number,
                 dedupe_prefix=f"admin_order_placed_{order.id}",
             )
+            queue_order_placed_email(order)
 
         order = (
             Order.objects.select_related("table", "customer")
@@ -610,6 +616,8 @@ class AdminOrderDetailView(APIView):
                     message=f"Status: {order.get_order_status_display()}.",
                     related_object_id=order.order_number,
                 )
+                if new_status in {Order.Status.READY, Order.Status.CANCELLED}:
+                    queue_order_status_email(order, new_status)
 
         order = (
             Order.objects.select_related("table", "customer")
@@ -724,6 +732,7 @@ class AdminPaymentDetailView(APIView):
                         message=f"₹{payment.amount} paid ({payment.get_payment_method_display()}).",
                         related_object_id=payment.order.order_number,
                     )
+                    queue_payment_confirmed_email(payment)
         except IntegrityError as exc:
             raise ConflictError(
                 detail="This order already has a confirmed paid payment.",

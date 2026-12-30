@@ -1077,3 +1077,38 @@ class PendingRegistration(models.Model):
 
     def __str__(self):
         return f"PendingReg({self.email}, consumed={self.is_consumed})"
+
+
+class OutboundEmail(models.Model):
+    """Persistent transactional email queue with dedupe, retries, and delivery status."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        PROCESSING = "PROCESSING", "Processing"
+        SENT = "SENT", "Sent"
+        FAILED = "FAILED", "Failed"
+
+    recipient_email = models.EmailField(db_index=True)
+    email_type = models.CharField(max_length=40, db_index=True)
+    dedupe_key = models.CharField(max_length=140, unique=True)
+    subject = models.CharField(max_length=160)
+    text_body = models.TextField()
+    html_body = models.TextField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    max_attempts = models.PositiveSmallIntegerField(default=3)
+    last_error = models.CharField(max_length=255, blank=True, default="")
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "cafe_outbound_email"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "next_retry_at"], name="idx_out_email_stat_retry"),
+        ]
+
+    def __str__(self):
+        return f"{self.email_type} -> {self.recipient_email} ({self.status})"

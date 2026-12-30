@@ -22,6 +22,7 @@ from rest_framework.views import APIView
 
 from cafe.models import Customer, PasswordResetToken, PendingRegistration
 
+from .email_queue import queue_welcome_email
 from .permissions import IsCustomer
 from .serializers import (
     CustomerProfileSerializer,
@@ -420,20 +421,22 @@ class CustomerRegisterOtpVerifyView(APIView):
             pending.save(update_fields=["is_consumed", "updated_at"])
 
             try:
-                user = User.objects.create(
-                    username=pending.email,
-                    email=pending.email,
-                    password=pending.password_hash,
-                    is_staff=False,
-                    is_active=True,
-                )
-                customer = Customer.objects.create(
-                    user=user,
-                    customer_code=_generate_customer_code(),
-                    full_name=pending.full_name,
-                    phone_no=pending.phone_no,
-                    address=pending.address,
-                )
+                with transaction.atomic():
+                    user = User.objects.create(
+                        username=pending.email,
+                        email=pending.email,
+                        password=pending.password_hash,
+                        is_staff=False,
+                        is_active=True,
+                    )
+                    customer = Customer.objects.create(
+                        user=user,
+                        customer_code=_generate_customer_code(),
+                        full_name=pending.full_name,
+                        phone_no=pending.phone_no,
+                        address=pending.address,
+                    )
+                    queue_welcome_email(customer)
             except IntegrityError:
                 return Response(
                     {"detail": "An account with this email already exists."},

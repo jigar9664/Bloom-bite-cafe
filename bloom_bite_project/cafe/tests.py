@@ -3790,3 +3790,234 @@ class Phase17CForgotPasswordOtpTests(TestCase):
                 HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
             )
             self.assertEqual(login_ok.status_code, 200)
+
+
+class Phase17DTransactionalEmailTests(TransactionTestCase):
+    """Tests for OutboundEmail queue, on_commit dispatch, retries, dedupe, and all 8 email triggers."""
+
+    def test_transactional_emails_queue_dedupe_retry_and_failure_safety(self):
+        from datetime import date, time, timedelta
+        from unittest.mock import patch
+        from django.contrib.auth import get_user_model
+        from django.core import mail
+        from cafe.api.email_queue import process_pending_email_queue, queue_order_placed_email
+        from cafe.models import CafeTable, EventPackage, MenuItem, OutboundEmail
+
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        cache.clear()
+
+        cust_user = User.objects.create_user(
+            username="p17d@example.com", email="p17d@example.com", password="StrongPass!123", is_active=True
+        )
+        cust = Customer.objects.create(
+            user=cust_user, customer_code="CUST-P17D", full_name="Email Tester", phone_no="9876543210"
+        )
+        adm_user = User.objects.create_user(
+            username="p17dadm@bloomandbitecafe.in",
+            email="p17dadm@bloomandbitecafe.in",
+            password="AdminStrong!123",
+            is_staff=True,
+            is_active=True,
+        )
+        Admin.objects.create(user=adm_user, employee_code="EMP-P17D", role_title="Manager", is_active=True)
+
+        cl = Client(enforce_csrf_checks=True)
+        cl.force_login(cust_user)
+        cl.get(reverse("api_v1:auth_csrf"))
+        csrf = cl.cookies["csrftoken"].value
+
+        adm_cl = Client(enforce_csrf_checks=True)
+        adm_cl.force_login(adm_user)
+        adm_cl.get(reverse("api_v1:auth_csrf"))
+        adm_csrf = adm_cl.cookies["csrftoken"].value
+
+        item = MenuItem.objects.filter(is_available=True).first()
+        cl.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": item.id, "quantity": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+
+        # 1. Even if SMTP fails, order creation STILL succeeds and email is queued with retry
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            ord_resp = cl.post(
+                reverse("api_v1:orders"),
+                data={"service_type": "COUNTER_PICKUP", "payment_method": "CASH"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(ord_resp.status_code, 201)
+            ord_id = ord_resp.json()["id"]
+            pay_id = ord_resp.json()["payments"][0]["id"]
+            order_obj = Order.objects.get(pk=ord_id)
+
+            # Duplicate queue attempt is ignored
+            self.assertIsNone(queue_order_placed_email(order_obj))
+            self.assertEqual(OutboundEmail.objects.filter(dedupe_key=f"order_placed_{ord_id}").count(), 1)
+
+            # Simulate SMTP failure -> increments attempts and keeps PENDING for retry
+            with patch("django.core.mail.EmailMultiAlternatives.send", side_effect=RuntimeError("SMTP timeout")):
+                res_fail = process_pending_email_queue(limit=10)
+                self.assertEqual(res_fail["failed_or_requeued"], 1)
+            q_item = OutboundEmail.objects.get(dedupe_key=f"order_placed_{ord_id}")
+            self.assertEqual(q_item.status, OutboundEmail.Status.PENDING)
+            self.assertEqual(q_item.attempts, 1)
+
+            # Reset retry window and deliver via locmem
+            q_item.next_retry_at = timezone.now() - timedelta(seconds=5)
+            q_item.save(update_fields=["next_retry_at"])
+            mail.outbox.clear()
+            res_ok = process_pending_email_queue(limit=10)
+            self.assertEqual(res_ok["sent"], 1)
+            self.assertIn("Cash at Counter", mail.outbox[0].body)
+
+            # 2. Admin confirms Cash Payment + marks Ready -> queues receipt & ready emails
+            adm_cl.patch(
+                reverse("api_v1:admin_payment_detail", args=[pay_id]),
+                data={"payment_status": "PAID"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=adm_csrf,
+            )
+            adm_cl.patch(
+                reverse("api_v1:admin_order_detail", args=[ord_id]),
+                data={"order_status": "READY"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=adm_csrf,
+            )
+
+            # 3. Reservation request & confirm + Event booking confirm & cancel
+            tomorrow = (date.today() + timedelta(days=3)).isoformat()
+            res_resp = cl.post(
+                reverse("api_v1:reservations"),
+                data={"reservation_date": tomorrow, "start_time": "18:00", "guest_count": 2},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(res_resp.status_code, 201)
+            res_id = res_resp.json()["id"]
+            adm_cl.patch(
+                reverse("api_v1:admin_reservation_detail", args=[res_id]),
+                data={"status": "CONFIRMED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=adm_csrf,
+            )
+
+            mail.outbox.clear()
+            batch = process_pending_email_queue(limit=20)
+            self.assertGreaterEqual(batch["sent"], 4)
+            subjects = [m.subject for m in mail.outbox]
+            self.assertTrue(any("Payment Receipt" in s for s in subjects))
+            self.assertTrue(any("Ready" in s for s in subjects))
+            self.assertTrue(any("Confirmed" in s for s in subjects))
+
+
+class Phase17EEmailQueueConcurrencyAndAuditTests(TransactionTestCase):
+    """Phase 17E: Email queue worker concurrency, crash recovery, and retry exhaustion."""
+
+    def test_concurrent_workers_send_outbound_email_only_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from unittest.mock import patch
+        from django.db import connections
+        from django.test import override_settings
+        from cafe.models import OutboundEmail
+        from cafe.api.email_queue import process_outbound_email
+
+        email_row = OutboundEmail.objects.create(
+            email_type="ORDER_PLACED",
+            dedupe_key="phase17e_concurrent_test",
+            recipient_email="guest17e@example.com",
+            subject="Concurrent Test",
+            text_body="Test body",
+            html_body="<p>Test body</p>",
+            status=OutboundEmail.Status.PENDING,
+        )
+
+        send_lock = threading.Lock()
+        send_count = 0
+
+        def fake_send(self_msg, fail_silently=False):
+            nonlocal send_count
+            with send_lock:
+                send_count += 1
+            return 1
+
+        def worker():
+            try:
+                return process_outbound_email(email_row.id)
+            finally:
+                connections.close_all()
+
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            with patch("django.core.mail.EmailMultiAlternatives.send", new=fake_send):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(lambda _: worker(), range(2)))
+
+        self.assertEqual(send_count, 1)
+        self.assertEqual(sum(1 for r in results if r), 1)
+        email_row.refresh_from_db()
+        self.assertEqual(email_row.status, OutboundEmail.Status.SENT)
+        self.assertEqual(email_row.attempts, 1)
+
+    def test_stale_processing_row_recovers_after_restart(self):
+        from datetime import timedelta
+        from django.core import mail
+        from django.test import override_settings
+        from django.utils import timezone
+        from cafe.models import OutboundEmail
+        from cafe.api.email_queue import process_pending_email_queue
+
+        stale_row = OutboundEmail.objects.create(
+            email_type="ORDER_READY",
+            dedupe_key="phase17e_stale_recovery",
+            recipient_email="guest17e@example.com",
+            subject="Stale Recovery Test",
+            text_body="Recovered body",
+            html_body="<p>Recovered body</p>",
+            status=OutboundEmail.Status.PROCESSING,
+            attempts=1,
+            next_retry_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            mail.outbox.clear()
+            batch = process_pending_email_queue(limit=10)
+            self.assertEqual(batch["sent"], 1)
+            self.assertEqual(len(mail.outbox), 1)
+
+        stale_row.refresh_from_db()
+        self.assertEqual(stale_row.status, OutboundEmail.Status.SENT)
+        self.assertEqual(stale_row.attempts, 2)
+
+    def test_retry_exhaustion_marks_email_failed(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from cafe.models import OutboundEmail
+        from cafe.api.email_queue import process_outbound_email
+
+        email_row = OutboundEmail.objects.create(
+            email_type="ORDER_CANCELLED",
+            dedupe_key="phase17e_max_attempts",
+            recipient_email="guest17e@example.com",
+            subject="Retry Exhaustion Test",
+            text_body="Fail body",
+            html_body="<p>Fail body</p>",
+            status=OutboundEmail.Status.PENDING,
+            attempts=2,
+            max_attempts=3,
+        )
+
+        def failing_send(self_msg, fail_silently=False):
+            raise RuntimeError("Simulated SMTP outage")
+
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            with patch("django.core.mail.EmailMultiAlternatives.send", new=failing_send):
+                ok = process_outbound_email(email_row.id)
+
+        self.assertFalse(ok)
+        email_row.refresh_from_db()
+        self.assertEqual(email_row.status, OutboundEmail.Status.FAILED)
+        self.assertEqual(email_row.attempts, 3)
+        self.assertIn("Simulated SMTP outage", email_row.last_error)

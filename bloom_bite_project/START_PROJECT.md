@@ -58,6 +58,15 @@ Required keys in `bloom_bite_project/.env`:
 - `DB_PASSWORD` *(your private MySQL password)*
 - `DB_HOST=localhost`
 - `DB_PORT=3306`
+
+## 5. Processing the Local Transactional Email Queue
+Transactional emails are persisted in `cafe_outbound_email` (`OutboundEmail`) and dispatched asynchronously after database commit. Workers claim rows atomically under `select_for_update()` with a 5-minute `PROCESSING` lease (`next_retry_at`) before sending via SMTP, preventing simultaneous workers from sending the same email and allowing stale `PROCESSING` rows to be recovered automatically after a server restart. To manually flush or retry due pending/stale emails locally:
+```bash
+cd bloom_bite_project
+python manage.py process_email_queue --limit 50
+```
+**At-least-once delivery limitation:** If the SMTP server accepts a message (`msg.send()` succeeds) and the Python process crashes before committing `status=SENT` to MySQL, the 5-minute `PROCESSING` lease will expire and a subsequent worker retry may deliver one duplicate email. Completed orders, payments, and bookings are never rolled back by email queue failures.
+
 - `RAZORPAY_KEY_ID=rzp_test_...` and `RAZORPAY_KEY_SECRET=...` *(Test Mode only)*
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` *(optional; local static fallbacks work if blank)*
 

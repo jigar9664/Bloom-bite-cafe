@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..models import Notification, Order, Payment
+from .email_queue import queue_payment_confirmed_email
 from .notifications import create_notification_once, notify_active_admins
 from .permissions import IsCafeAdmin, IsCustomer
 from .serializers import (
@@ -104,6 +105,7 @@ def _reconcile_gateway_payments(client, order: Order, payment: Payment, rzp_orde
                 related_object_id=order.order_number,
                 dedupe_prefix=f"admin_pay_paid_{payment.id}",
             )
+            queue_payment_confirmed_email(payment)
             return True, rzp_payment_id
     return False, None
 
@@ -398,6 +400,7 @@ class RazorpayVerifyView(APIView):
                 related_object_id=order.order_number,
                 dedupe_prefix=f"admin_pay_paid_{payment.id}",
             )
+            queue_payment_confirmed_email(payment)
 
         order.refresh_from_db()
         return Response(

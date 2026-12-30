@@ -1,13 +1,17 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.exceptions import APIException
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from cafe.models import MenuCategory, MenuItem
 
+from .cloudinary_utils import destroy_cloudinary_image, upload_menu_item_image, validate_uploaded_image
 from .permissions import IsCafeAdmin
 from .pricing import load_active_markup_maps
 from .serializers import MenuCategorySerializer, MenuItemSerializer
@@ -180,5 +184,68 @@ class AdminMenuItemDetailView(APIView):
                 detail="Cannot delete a menu item referenced by historical orders. Mark it Sold Out instead.",
                 code="referenced_menu_item",
             )
+        old_public_id = item.cloudinary_public_id
         item.delete()
+        if old_public_id:
+            destroy_cloudinary_image(old_public_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminMenuItemImageView(APIView):
+    """Admin-only Cloudinary image upload, replacement, and removal for a MenuItem."""
+
+    permission_classes = [IsCafeAdmin]
+    parser_classes = [MultiPartParser, FormParser]
+    http_method_names = ["post", "delete", "options"]
+
+    def post(self, request, pk):
+        item = get_object_or_404(MenuItem.objects.select_related("category"), pk=pk)
+        uploaded = request.FILES.get("image")
+
+        try:
+            validate_uploaded_image(uploaded)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        old_public_id = item.cloudinary_public_id
+        try:
+            secure_url, public_id = upload_menu_item_image(uploaded, item.item_code)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except Exception:
+            return Response(
+                {"detail": "Image upload to Cloudinary failed. Existing item image was preserved."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        with transaction.atomic():
+            locked = MenuItem.objects.select_for_update().get(pk=item.pk)
+            locked.cloudinary_url = secure_url
+            locked.cloudinary_public_id = public_id
+            locked.save(update_fields=["cloudinary_url", "cloudinary_public_id", "updated_at"])
+
+        if old_public_id and old_public_id != public_id:
+            destroy_cloudinary_image(old_public_id)
+
+        locked.refresh_from_db()
+        return Response(
+            MenuItemSerializer(locked, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        with transaction.atomic():
+            item = get_object_or_404(MenuItem.objects.select_related("category").select_for_update(), pk=pk)
+            old_public_id = item.cloudinary_public_id
+            item.cloudinary_url = ""
+            item.cloudinary_public_id = ""
+            item.save(update_fields=["cloudinary_url", "cloudinary_public_id", "updated_at"])
+
+        if old_public_id:
+            destroy_cloudinary_image(old_public_id)
+
+        return Response(
+            MenuItemSerializer(item, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )

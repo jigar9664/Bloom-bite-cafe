@@ -13,6 +13,7 @@ from .menu_views import (
     AdminMenuCategoryDetailView,
     AdminMenuCategoryListCreateView,
     AdminMenuItemDetailView,
+    AdminMenuItemImageView,
     AdminMenuItemListCreateView,
     PublicMenuCategoryListView,
     PublicMenuItemDetailView,
@@ -94,6 +95,7 @@ urlpatterns = [
     path("admin/menu/categories/<int:pk>/", AdminMenuCategoryDetailView.as_view(), name="admin_menu_category_detail"),
     path("admin/menu/items/", AdminMenuItemListCreateView.as_view(), name="admin_menu_items"),
     path("admin/menu/items/<int:pk>/", AdminMenuItemDetailView.as_view(), name="admin_menu_item_detail"),
+    path("admin/menu/items/<int:pk>/image/", AdminMenuItemImageView.as_view(), name="admin_menu_item_image"),
     # Tables, Cart, Orders & Payments
     path("tables/", PublicCafeTableListView.as_view(), name="tables"),
     path("cart/", CustomerCartView.as_view(), name="cart"),

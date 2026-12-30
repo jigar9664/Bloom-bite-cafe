@@ -24,6 +24,7 @@ from cafe.models import (
     Reservation,
 )
 from .pricing import resolve_item_pricing
+from .cloudinary_utils import build_optimized_cloudinary_url, build_responsive_srcset
 
 User = get_user_model()
 
@@ -97,6 +98,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     category_slug = serializers.CharField(source="category.slug", read_only=True)
     image_url = serializers.SerializerMethodField()
+    image_srcset = serializers.SerializerMethodField()
     base_price = serializers.DecimalField(source="price", max_digits=10, decimal_places=2, read_only=True)
     markup_percentage = serializers.SerializerMethodField()
     markup_amount = serializers.SerializerMethodField()
@@ -117,14 +119,17 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "selling_price",
             "markup_scope",
             "image_path",
+            "cloudinary_url",
+            "cloudinary_public_id",
             "image_url",
+            "image_srcset",
             "is_available",
             "category",
             "category_name",
             "category_slug",
             "updated_at",
         )
-        read_only_fields = ("updated_at",)
+        read_only_fields = ("updated_at", "cloudinary_url", "cloudinary_public_id")
 
     def _pricing(self, obj):
         maps = self.context.get("markup_maps")
@@ -146,8 +151,15 @@ class MenuItemSerializer(serializers.ModelSerializer):
         return self._pricing(obj)["markup_scope"]
 
     def get_image_url(self, obj):
+        if getattr(obj, "cloudinary_url", ""):
+            return build_optimized_cloudinary_url(obj.cloudinary_url, width=600)
         path = obj.image_path or "cafe/images/coffee-cappuccino.jpg"
         return static(path)
+
+    def get_image_srcset(self, obj):
+        if getattr(obj, "cloudinary_url", ""):
+            return build_responsive_srcset(obj.cloudinary_url)
+        return ""
 
     def validate_price(self, value):
         if value is None or value <= 0:
@@ -230,6 +242,8 @@ class CartItemSerializer(serializers.ModelSerializer):
         return f"{self._pricing(obj)['selling_price']:.2f}"
 
     def get_image_url(self, obj):
+        if getattr(obj.menu_item, "cloudinary_url", ""):
+            return build_optimized_cloudinary_url(obj.menu_item.cloudinary_url, width=200)
         return static(obj.menu_item.image_path or "cafe/images/coffee-cappuccino.jpg")
 
     def get_line_total(self, obj):

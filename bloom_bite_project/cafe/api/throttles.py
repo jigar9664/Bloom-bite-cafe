@@ -26,3 +26,7 @@ class CheckoutRateThrottle(_ScopedUserOrIPThrottle):
 
 class AvailabilityRateThrottle(_ScopedUserOrIPThrottle):
     scope = "availability"
+
+
+class PasswordResetRateThrottle(_ScopedUserOrIPThrottle):
+    scope = "password_reset"

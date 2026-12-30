@@ -1,0 +1,36 @@
+sequenceDiagram
+    actor C as Customer Browser
+    participant DJ as Django DRF API
+    participant DB as MySQL (bloom_bite)
+    participant RZP as Razorpay Test API
+
+    Note over C,DB: 1. Session & CSRF Login
+    C->>DJ: GET /api/v1/auth/csrf/
+    DJ-->>C: 200 OK (csrftoken cookie)
+    C->>DJ: POST /api/v1/auth/login/ (X-CSRFToken)
+    DJ->>DB: Verify User + Customer profile
+    DJ-->>C: 200 OK (Session rotated)
+
+    Note over C,RZP: 2. Cart, Coupon, Order & Razorpay Test Mode Checkout
+    C->>DJ: POST /api/v1/cart/items/
+    DJ->>DB: Upsert CartItem
+    C->>DJ: POST /api/v1/coupons/apply/ (optional)
+    DJ-->>C: Server-calculated discount preview
+    C->>DJ: POST /api/v1/orders/ (atomic)
+    DJ->>DB: Lock Cart + Coupon, compute Decimal total, create Order + OrderItems + PENDING Payment
+    alt Zero-Value Order (total == 0.00)
+        DJ-->>C: 201 Created (Settled Free, no Payment row)
+    else Positive Online Amount
+        C->>DJ: POST /api/v1/payments/razorpay/initiate/
+        DJ->>RZP: orders.create(amount_paise, INR)
+        RZP-->>DJ: rzp_order_id
+        DJ-->>C: 200 OK (key_id=rzp_test_*, rzp_order_id)
+        C->>RZP: Customer completes Checkout (e.g., Netbanking)
+        RZP-->>C: razorpay_payment_id + signature
+        C->>DJ: POST /api/v1/payments/razorpay/verify/
+        DJ->>DJ: Verify HMAC-SHA256 signature
+        DJ->>RZP: payment.fetch(razorpay_payment_id)
+        RZP-->>DJ: status=captured, amount, INR
+        DJ->>DB: Mark Payment PAID + create Notification
+        DJ-->>C: 200 OK (Payment Verified)
+    end

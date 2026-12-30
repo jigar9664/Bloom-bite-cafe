@@ -175,7 +175,10 @@ class AdminMenuItemDetailView(APIView):
         serializer = MenuItemSerializer(item, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        return Response(
+            MenuItemSerializer(item, context={"markup_maps": load_active_markup_maps()}).data,
+            status=status.HTTP_200_OK,
+        )
 
     def delete(self, request, pk):
         item = get_object_or_404(MenuItem, pk=pk)

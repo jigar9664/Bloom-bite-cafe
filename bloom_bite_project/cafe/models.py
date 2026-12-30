@@ -832,6 +832,7 @@ class Notification(models.Model):
     message = models.TextField()
     is_read = models.BooleanField(default=False, db_index=True)
     related_object_id = models.CharField(max_length=32, blank=True)
+    dedupe_key = models.CharField(max_length=120, null=True, blank=True, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1020,3 +1021,27 @@ class CouponRedemption(models.Model):
 
     def __str__(self):
         return f"{self.coupon.code} -> {self.order.order_number} ({self.status})"
+
+
+class PasswordResetToken(models.Model):
+    """Single-use, expiring SHA-256 hashed password reset token."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="password_reset_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "cafe_password_reset_token"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "expires_at"], name="idx_pwd_reset_user_exp"),
+        ]
+
+    def __str__(self):
+        return f"ResetToken({self.user_id}, used={self.used_at is not None})"

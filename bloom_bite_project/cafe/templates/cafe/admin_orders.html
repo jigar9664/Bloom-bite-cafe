@@ -5,12 +5,26 @@
 {% block admin_content %}
   <div class="admin_page_header">
     <div>
-      <h1>Orders</h1>
-      <p>Track dine-in &amp; counter pickup orders and update preparation status.</p>
+      <h1>Live Order Queue</h1>
+      <p>Track dine-in &amp; counter pickup orders grouped by status with real-time wait timers.</p>
+    </div>
+    <div class="admin_queue_controls">
+      <span class="admin_live_pill" id="adminQueueLiveStatus"><span class="dot" aria-hidden="true"></span> Auto-refreshing</span>
+      <label for="adminWaitThreshold" class="mb-0" style="font-size:13px;color:#3d352e;font-weight:600;">
+        Long-wait alert:
+        <select id="adminWaitThreshold" class="admin_status_select ml-1">
+          <option value="10">10 min</option>
+          <option value="15" selected>15 min</option>
+          <option value="20">20 min</option>
+          <option value="30">30 min</option>
+        </select>
+      </label>
     </div>
   </div>
 
-  <div class="data_table_wrap">
+  <div id="adminOrderQueueGroups" class="admin_order_queue_groups"></div>
+
+  <div class="data_table_wrap mt-3">
     <table class="admin_table">
       <thead>
         <tr>
@@ -18,9 +32,10 @@
           <th>Customer</th>
           <th>Items</th>
           <th>Total (&#8377;)</th>
+          <th>Wait Time</th>
           <th>Payment</th>
           <th>Status</th>
-          <th>Update Status</th>
+          <th>Fast Actions</th>
         </tr>
       </thead>
       <tbody id="adminOrdersTbody"></tbody>

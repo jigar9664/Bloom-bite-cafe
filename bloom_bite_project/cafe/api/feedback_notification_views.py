@@ -236,3 +236,60 @@ class CustomerNotificationReadAllView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class AdminNotificationListView(APIView):
+    """Authenticated cafe administrator's notifications and unread count."""
+
+    permission_classes = [IsCafeAdmin]
+    http_method_names = ["get", "options"]
+
+    def get(self, request):
+        base_qs = Notification.objects.filter(recipient=request.user).order_by("-created_at")
+        unread_count = base_qs.filter(is_read=False).count()
+        items = list(base_qs[:40])
+        return Response(
+            {
+                "unread_count": unread_count,
+                "results": NotificationSerializer(items, many=True).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminNotificationReadView(APIView):
+    """Mark a single owned admin notification as read."""
+
+    permission_classes = [IsCafeAdmin]
+    http_method_names = ["post", "options"]
+
+    def post(self, request, pk):
+        notif = get_object_or_404(Notification, pk=pk, recipient=request.user)
+        if not notif.is_read:
+            notif.is_read = True
+            notif.save(update_fields=["is_read"])
+        unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        return Response(
+            {
+                "notification": NotificationSerializer(notif).data,
+                "unread_count": unread_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminNotificationReadAllView(APIView):
+    """Mark all unread notifications for the authenticated admin as read."""
+
+    permission_classes = [IsCafeAdmin]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        updated = Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+        return Response(
+            {
+                "unread_count": 0,
+                "updated": updated,
+            },
+            status=status.HTTP_200_OK,
+        )

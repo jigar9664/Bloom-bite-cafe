@@ -1,0 +1,53 @@
+flowchart LR
+    Guest(["Walk-in / Guest"])
+    Cust(["Authenticated Customer"])
+    Adm(["Cafe Administrator"])
+    Rzp(["Razorpay Test Mode Gateway"])
+
+    subgraph Public["Public Cafe Flows"]
+        UC1["Browse Menu & Search (INR)"]
+        UC2["Check Table & Slot Availability"]
+        UC3["View Published Reviews & FAQ"]
+        UC4["Register / Sign In"]
+    end
+
+    subgraph CustomerFlows["Authenticated Customer Flows"]
+        UC5["Manage In-Cafe Cart"]
+        UC6["Apply Promotional Coupon"]
+        UC7["Place Dine-In / Counter Order"]
+        UC8["Pay via Razorpay Test Mode / Cash"]
+        UC9["Book Table Reservation / Event"]
+        UC10["Cancel Booking (2h / 24h Notice)"]
+        UC11["Submit Order Feedback & Read Alerts"]
+    end
+
+    subgraph AdminFlows["Admin Portal Flows"]
+        UC12["View Dashboard KPIs & 7-Day Chart"]
+        UC13["Manage Menu, Images & Categories"]
+        UC14["Configure Markups & Coupons"]
+        UC15["Update Order Status & Confirm Cash"]
+        UC16["Approve/Cancel Reservations & Events"]
+        UC17["Moderate Feedback & Export Reports (CSV/Print)"]
+    end
+
+    Guest --> UC1
+    Guest --> UC2
+    Guest --> UC3
+    Guest --> UC4
+
+    Cust --> UC5
+    Cust --> UC6
+    Cust --> UC7
+    Cust --> UC8
+    Cust --> UC9
+    Cust --> UC10
+    Cust --> UC11
+
+    UC8 --> Rzp
+
+    Adm --> UC12
+    Adm --> UC13
+    Adm --> UC14
+    Adm --> UC15
+    Adm --> UC16
+    Adm --> UC17

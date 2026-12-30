@@ -10,8 +10,8 @@
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png">
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=7" rel="stylesheet" />
-  <link href="{% static 'cafe/css/responsive.css' %}?v=2" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=16" rel="stylesheet" />
+  <link href="{% static 'cafe/css/responsive.css' %}?v=3" rel="stylesheet" />
 </head>
 
 <body class="admin_login_body">
@@ -31,7 +31,10 @@
       </div>
       <div class="form-group">
         <label for="adminPassword">Password</label>
-        <input id="adminPassword" type="password" class="form-control" required autocomplete="current-password" placeholder="Enter your password">
+        <div class="bb_pwd_wrap">
+          <input id="adminPassword" type="password" class="form-control" required autocomplete="current-password" placeholder="Enter your password">
+          <button type="button" class="bb_pwd_toggle js-toggle-password" data-target="#adminPassword" aria-label="Show password"><i class="fa fa-eye" aria-hidden="true"></i></button>
+        </div>
       </div>
       <button type="submit" class="bb_btn_primary w-100" id="adminLoginSubmitBtn">Sign In to Admin Portal</button>
       <div id="adminLoginFeedback" class="booking_feedback" role="status" aria-live="polite"></div>
@@ -48,7 +51,7 @@
     window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
     window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
   </script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=4"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=18"></script>
 </body>
 
 </html>

@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..models import Notification, Order, Payment
+from .notifications import create_notification_once, notify_active_admins
 from .permissions import IsCafeAdmin, IsCustomer
 from .serializers import (
     OrderSerializer,
@@ -88,12 +89,20 @@ def _reconcile_gateway_payments(client, order: Order, payment: Payment, rzp_orde
             payment.transaction_ref = rzp_payment_id
             payment.amount = order.total_amount
             payment.save()
-            Notification.objects.create(
+            create_notification_once(
                 recipient=recipient_user,
-                title="Payment Verified",
-                message=f"Payment {rzp_payment_id} reconciled for order {order.order_number}.",
+                title=f"Payment verified ({order.order_number})",
+                message=f"₹{payment.amount} paid via Razorpay.",
                 notification_type=Notification.Type.PAYMENT,
                 related_object_id=order.order_number,
+                dedupe_key=f"cust_pay_paid_{payment.id}",
+            )
+            notify_active_admins(
+                notification_type=Notification.Type.PAYMENT,
+                title=f"Payment received ({order.order_number})",
+                message=f"₹{payment.amount} verified via Razorpay.",
+                related_object_id=order.order_number,
+                dedupe_prefix=f"admin_pay_paid_{payment.id}",
             )
             return True, rzp_payment_id
     return False, None
@@ -374,12 +383,20 @@ class RazorpayVerifyView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
 
-            Notification.objects.create(
+            create_notification_once(
                 recipient=request.user,
-                title="Payment Verified",
-                message=f"Payment {rzp_payment_id} verified for order {order.order_number}.",
+                title=f"Payment verified ({order.order_number})",
+                message=f"₹{payment.amount} paid via Razorpay.",
                 notification_type=Notification.Type.PAYMENT,
                 related_object_id=order.order_number,
+                dedupe_key=f"cust_pay_paid_{payment.id}",
+            )
+            notify_active_admins(
+                notification_type=Notification.Type.PAYMENT,
+                title=f"Payment received ({order.order_number})",
+                message=f"₹{payment.amount} verified via Razorpay.",
+                related_object_id=order.order_number,
+                dedupe_prefix=f"admin_pay_paid_{payment.id}",
             )
 
         order.refresh_from_db()

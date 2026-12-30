@@ -179,6 +179,9 @@ from cafe.models import (
 
 class SchemaModelsAndSeedTests(TestCase):
     def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
         call_command("seed_cafe_data")
         User = get_user_model()
         self.user_a = User.objects.create_user(username="ananya@example.com", email="ananya@example.com", password="StrongPassword123!")
@@ -469,6 +472,9 @@ class SchemaModelsAndSeedTests(TestCase):
 
 class ConcurrentMySQLBookingTests(TransactionTestCase):
     def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
         call_command("seed_cafe_data")
         User = get_user_model()
         u1 = User.objects.create_user(username="c1@example.com", email="c1@example.com", password="StrongPassword123!")
@@ -1652,6 +1658,9 @@ class Phase9BookingManagementTests(TransactionTestCase):
     """Phase 9 table reservation, event booking, availability, concurrency, and admin workflow tests."""
 
     def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
         call_command("seed_cafe_data")
         UserModel = get_user_model()
         self.user_a = UserModel.objects.create_user(username="p9_a", email="p9a@example.com", password="Password123!")
@@ -2070,6 +2079,9 @@ class Phase11AdminDashboardAndReportsTests(TransactionTestCase):
     """Phase 11 real MySQL dashboard KPIs, customers pagination, IST reports, financial accuracy & CSV export."""
 
     def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
         call_command("seed_cafe_data")
         UserModel = get_user_model()
         self.user_a = UserModel.objects.create_user(username="p11_a", email="p11a@example.com", password="Password123!")
@@ -2235,6 +2247,9 @@ class Phase11AMarkupAndCouponTests(TransactionTestCase):
     """Phase 11A markup priority, coupon validation, Razorpay amount accuracy, concurrency, and admin permissions."""
 
     def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
         call_command("seed_cafe_data")
         UserModel = get_user_model()
         self.user_a = UserModel.objects.create_user(username="p11a_a", email="p11aa@example.com", password="Password123!")
@@ -2580,6 +2595,9 @@ class CloudinaryImageManagementTests(TransactionTestCase):
     """Cloudinary upload, validation, replacement, failure safety, fallback, and authorization tests."""
 
     def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
         call_command("seed_cafe_data")
         UserModel = get_user_model()
         self.cust_user = UserModel.objects.create_user(
@@ -3089,3 +3107,192 @@ class Phase14SecurityAndPerfRemediationTests(TransactionTestCase):
             self.assertEqual(r2.status_code, 200)
             self.assertEqual(r2.json()["report_section"]["count"], 7)
         self.assertEqual(len(ctx_one), len(ctx_many))
+
+
+class Phase16UXAndWorkflowTests(TestCase):
+    """Regression tests for Phase 16 UX, password recovery, reorder, receipts, notifications, and availability."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        call_command("seed_cafe_data")
+        self.client_a = Client(enforce_csrf_checks=True)
+        self.client_b = Client(enforce_csrf_checks=True)
+        self.adm_client = Client(enforce_csrf_checks=True)
+
+        self.user_a = User.objects.create_user(
+            username="p16a@example.com",
+            email="p16a@example.com",
+            password="StrongPass!123",
+            is_active=True,
+        )
+        self.cust_a = Customer.objects.create(
+            user=self.user_a,
+            customer_code="CUST-P16A1",
+            full_name="Phase16 A",
+            phone_no="9876543210",
+            address="Ahmedabad",
+        )
+        self.user_b = User.objects.create_user(
+            username="p16b@example.com",
+            email="p16b@example.com",
+            password="StrongPass!123",
+            is_active=True,
+        )
+        self.cust_b = Customer.objects.create(
+            user=self.user_b,
+            customer_code="CUST-P16B1",
+            full_name="Phase16 B",
+            phone_no="9876543211",
+            address="Ahmedabad",
+        )
+        self.adm_user = User.objects.create_user(
+            username="p16admin@bloomandbitecafe.in",
+            email="p16admin@bloomandbitecafe.in",
+            password="AdminStrong!123",
+            is_staff=True,
+            is_active=True,
+        )
+        Admin.objects.create(
+            user=self.adm_user,
+            employee_code="EMP-P16A",
+            role_title="Manager",
+            is_active=True,
+        )
+        self.item = MenuItem.objects.filter(is_available=True).first()
+
+    def _csrf(self, cl):
+        cl.get(reverse("api_v1:auth_csrf"))
+        return cl.cookies["csrftoken"].value
+
+    def test_password_reset_unconfigured_vs_configured_single_use(self):
+        csrf = self._csrf(self.client_a)
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend", "HOST": ""}}):
+            unconf = self.client_a.post(
+                reverse("api_v1:auth_password_reset_request"),
+                data={"email": "p16a@example.com"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(unconf.status_code, 503)
+            self.assertFalse(unconf.json()["email_configured"])
+
+        from django.core import mail
+
+        with override_settings(
+            MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend", "HOST": "smtp.test"}}
+        ):
+            mail.outbox.clear()
+            ok = self.client_a.post(
+                reverse("api_v1:auth_password_reset_request"),
+                data={"email": "p16a@example.com"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(len(mail.outbox), 1)
+            body = mail.outbox[0].body
+            token = body.split("reset_token=")[1].splitlines()[0].strip()
+
+            confirm_ok = self.client_a.post(
+                reverse("api_v1:auth_password_reset_confirm"),
+                data={"token": token, "new_password": "NewStrong!456", "confirm_password": "NewStrong!456"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(confirm_ok.status_code, 200)
+
+            # Single-use: second attempt fails
+            reuse = self.client_a.post(
+                reverse("api_v1:auth_password_reset_confirm"),
+                data={"token": token, "new_password": "Another!789", "confirm_password": "Another!789"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(reuse.status_code, 400)
+
+    def test_eligible_coupons_reorder_receipt_and_notifications(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from cafe.api.notifications import create_notification_once
+
+        now = timezone.now()
+        Coupon.objects.create(
+            code="P16SAVE20",
+            description="20 off",
+            discount_type=Coupon.DiscountType.FIXED,
+            discount_value=Decimal("20.00"),
+            min_order_amount=Decimal("50.00"),
+            scope=Coupon.Scope.ALL,
+            valid_from=now - timedelta(hours=1),
+            valid_until=now + timedelta(days=2),
+            is_active=True,
+        )
+
+        self.client_a.force_login(self.user_a)
+        csrf_a = self._csrf(self.client_a)
+        self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.item.id, "quantity": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        elig = self.client_a.get(reverse("api_v1:coupons_eligible"))
+        self.assertEqual(elig.status_code, 200)
+        codes = [c["code"] for c in elig.json()["results"]]
+        self.assertIn("P16SAVE20", codes)
+
+        ord_resp = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "COUNTER_PICKUP", "payment_method": "UPI", "coupon_code": "P16SAVE20"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(ord_resp.status_code, 201)
+        ord_id = ord_resp.json()["id"]
+
+        # Receipt ownership check
+        self.client_b.force_login(self.user_b)
+        self.assertEqual(self.client_b.get(reverse("api_v1:order_receipt", args=[ord_id])).status_code, 404)
+        rec_a = self.client_a.get(reverse("api_v1:order_receipt", args=[ord_id]))
+        self.assertEqual(rec_a.status_code, 200)
+        self.assertIn("RAZORPAY TEST MODE", rec_a.content.decode("utf-8"))
+        self.assertIn("UNPAID ORDER", rec_a.content.decode("utf-8"))
+
+        # Reorder populates cart without creating a second order
+        reord = self.client_a.post(reverse("api_v1:order_reorder", args=[ord_id]), HTTP_X_CSRFTOKEN=csrf_a)
+        self.assertEqual(reord.status_code, 200)
+        self.assertEqual(Order.objects.filter(customer=self.cust_a).count(), 1)
+        self.assertEqual(reord.json()["cart"]["item_count"], 1)
+
+        # Admin notification created on order placement & customer cannot access admin notifications
+        self.assertEqual(self.client_a.get(reverse("api_v1:admin_notifications")).status_code, 403)
+        self.adm_client.force_login(self.adm_user)
+        csrf_adm = self._csrf(self.adm_client)
+        adm_notifs = self.adm_client.get(reverse("api_v1:admin_notifications"))
+        self.assertEqual(adm_notifs.status_code, 200)
+        self.assertGreaterEqual(adm_notifs.json()["unread_count"], 1)
+
+        # Dedupe notification helper prevents duplicate inserts
+        n1 = create_notification_once(self.user_a, Notification.Type.SYSTEM, "T1", "M1", dedupe_key="p16_dup_test")
+        n2 = create_notification_once(self.user_a, Notification.Type.SYSTEM, "T1", "M1", dedupe_key="p16_dup_test")
+        self.assertIsNotNone(n1)
+        self.assertIsNone(n2)
+
+        # Admin availability toggle blocks cart addition
+        tog = self.adm_client.patch(
+            reverse("api_v1:admin_menu_item_detail", args=[self.item.id]),
+            data={"is_available": False},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_adm,
+        )
+        self.assertEqual(tog.status_code, 200)
+        self.assertFalse(tog.json()["is_available"])
+        sold_add = self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.item.id, "quantity": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(sold_add.status_code, 400)

@@ -21,6 +21,7 @@ from ..models import (
     _windows_conflict,
 )
 from .menu_views import ConflictError
+from .notifications import notify_active_admins
 from .permissions import IsCafeAdmin, IsCustomer
 from .serializers import (
     AdminBookingStatusSerializer,
@@ -297,11 +298,15 @@ class CustomerReservationListCreateView(APIView):
                     recipient=request.user,
                     notification_type=Notification.Type.RESERVATION,
                     title=f"Reservation {reservation.reservation_code} requested",
-                    message=(
-                        f"Your reservation for {target_table.table_label} on {booking_date} "
-                        f"at {start_time.strftime('%H:%M')} ({guest_count} guests) is pending confirmation."
-                    ),
+                    message=f"{target_table.table_label} · {booking_date} at {start_time.strftime('%H:%M')} (Pending).",
                     related_object_id=reservation.reservation_code,
+                )
+                notify_active_admins(
+                    notification_type=Notification.Type.RESERVATION,
+                    title=f"New reservation {reservation.reservation_code}",
+                    message=f"{customer.full_name} · {target_table.table_label} on {booking_date} {start_time.strftime('%H:%M')}.",
+                    related_object_id=reservation.reservation_code,
+                    dedupe_prefix=f"admin_res_req_{reservation.id}",
                 )
         except DjangoValidationError as exc:
             msg = _format_django_validation_error(exc)
@@ -335,8 +340,15 @@ class CustomerReservationCancelView(APIView):
                 recipient=request.user,
                 notification_type=Notification.Type.RESERVATION,
                 title=f"Reservation {reservation.reservation_code} cancelled",
-                message=f"Your table reservation {reservation.reservation_code} has been cancelled.",
+                message="Your table reservation was cancelled.",
                 related_object_id=reservation.reservation_code,
+            )
+            notify_active_admins(
+                notification_type=Notification.Type.RESERVATION,
+                title=f"Reservation {reservation.reservation_code} cancelled",
+                message=f"Cancelled by {reservation.customer.full_name}.",
+                related_object_id=reservation.reservation_code,
+                dedupe_prefix=f"admin_res_cancel_{reservation.id}",
             )
 
         return Response(ReservationSerializer(reservation).data, status=status.HTTP_200_OK)
@@ -418,12 +430,16 @@ class CustomerEventBookingListCreateView(APIView):
                 Notification.objects.create(
                     recipient=request.user,
                     notification_type=Notification.Type.EVENT_BOOKING,
-                    title=f"Event booking {booking.booking_code} requested",
-                    message=(
-                        f"Your {package.name} ({booking.event_type}) on {event_date} at {start_time.strftime('%H:%M')} "
-                        f"for {guest_count} guests is pending confirmation."
-                    ),
+                    title=f"Event {booking.booking_code} requested",
+                    message=f"{package.name} · {event_date} at {start_time.strftime('%H:%M')} (Pending).",
                     related_object_id=booking.booking_code,
+                )
+                notify_active_admins(
+                    notification_type=Notification.Type.EVENT_BOOKING,
+                    title=f"New event {booking.booking_code}",
+                    message=f"{customer.full_name} · {package.name} on {event_date} ({guest_count} guests).",
+                    related_object_id=booking.booking_code,
+                    dedupe_prefix=f"admin_evt_req_{booking.id}",
                 )
         except DjangoValidationError as exc:
             msg = _format_django_validation_error(exc)
@@ -456,9 +472,16 @@ class CustomerEventBookingCancelView(APIView):
             Notification.objects.create(
                 recipient=request.user,
                 notification_type=Notification.Type.EVENT_BOOKING,
-                title=f"Event booking {booking.booking_code} cancelled",
-                message=f"Your event booking {booking.booking_code} has been cancelled.",
+                title=f"Event {booking.booking_code} cancelled",
+                message="Your event booking was cancelled.",
                 related_object_id=booking.booking_code,
+            )
+            notify_active_admins(
+                notification_type=Notification.Type.EVENT_BOOKING,
+                title=f"Event {booking.booking_code} cancelled",
+                message=f"Cancelled by {booking.customer.full_name}.",
+                related_object_id=booking.booking_code,
+                dedupe_prefix=f"admin_evt_cancel_{booking.id}",
             )
 
         return Response(EventBookingSerializer(booking).data, status=status.HTTP_200_OK)
@@ -513,10 +536,7 @@ class AdminReservationDetailView(APIView):
                         recipient=reservation.customer.user,
                         notification_type=Notification.Type.RESERVATION,
                         title=f"Reservation {reservation.reservation_code} {reservation.get_status_display()}",
-                        message=(
-                            f"Your table reservation {reservation.reservation_code} ({reservation.table.table_label}) "
-                            f"is now {reservation.get_status_display()}."
-                        ),
+                        message=f"{reservation.table.table_label} · {reservation.get_status_display()}.",
                         related_object_id=reservation.reservation_code,
                     )
         except DjangoValidationError as exc:
@@ -577,10 +597,7 @@ class AdminEventBookingDetailView(APIView):
                         recipient=booking.customer.user,
                         notification_type=Notification.Type.EVENT_BOOKING,
                         title=f"Event {booking.booking_code} {booking.get_booking_status_display()}",
-                        message=(
-                            f"Your {booking.package.name} ({booking.booking_code}) "
-                            f"is now {booking.get_booking_status_display()}."
-                        ),
+                        message=f"{booking.package.name} · {booking.get_booking_status_display()}.",
                         related_object_id=booking.booking_code,
                     )
         except DjangoValidationError as exc:

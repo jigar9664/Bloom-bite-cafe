@@ -1,0 +1,146 @@
+classDiagram
+    class User {
+        +int id
+        +string username
+        +string email
+        +string password
+        +bool is_staff
+        +bool is_active
+    }
+    class Admin {
+        +string employee_code
+        +string role_title
+        +string phone_no
+        +bool is_active
+    }
+    class Customer {
+        +string customer_code
+        +string full_name
+        +string phone_no
+        +string address
+    }
+    class MenuCategory {
+        +string name
+        +string slug
+        +int display_order
+        +bool is_active
+    }
+    class MenuItem {
+        +string item_code
+        +string name
+        +Decimal price
+        +bool is_available
+        +bool is_featured
+        +string image_path
+        +string cloudinary_url
+        +string cloudinary_public_id
+    }
+    class MarkupRule {
+        +string name
+        +string scope
+        +Decimal percentage
+        +bool is_active
+    }
+    class Coupon {
+        +string code
+        +string discount_type
+        +Decimal discount_value
+        +Decimal min_order_amount
+        +Decimal max_discount_amount
+        +string scope
+        +datetime valid_from
+        +datetime valid_until
+        +int total_usage_limit
+        +int per_customer_limit
+        +bool is_active
+    }
+    class Cart {
+        +datetime updated_at
+    }
+    class CartItem {
+        +int quantity
+    }
+    class Order {
+        +string order_number
+        +string service_type
+        +string order_status
+        +Decimal subtotal_amount
+        +Decimal discount_amount
+        +string coupon_code_snapshot
+        +Decimal total_amount
+    }
+    class OrderItem {
+        +string item_name_snapshot
+        +Decimal base_price_snapshot
+        +Decimal markup_percentage_snapshot
+        +Decimal markup_amount_snapshot
+        +Decimal unit_price_snapshot
+        +int quantity
+        +Decimal line_total
+    }
+    class Payment {
+        +string payment_method
+        +string payment_status
+        +Decimal amount
+        +string transaction_ref
+        +int paid_order_id
+    }
+    class CafeTable {
+        +string table_label
+        +int capacity
+        +bool is_active
+    }
+    class Reservation {
+        +string reservation_code
+        +date reservation_date
+        +time start_time
+        +int duration_minutes
+        +time end_time
+        +int guest_count
+        +string status
+    }
+    class EventPackage {
+        +string name
+        +Decimal price
+        +int duration_minutes
+        +int max_guests
+        +bool is_full_lounge
+    }
+    class EventBooking {
+        +string booking_code
+        +date event_date
+        +time start_time
+        +int duration_minutes
+        +time end_time
+        +int guest_count
+        +Decimal package_price_snapshot
+        +string booking_status
+    }
+    class Feedback {
+        +string feedback_code
+        +int rating
+        +text review
+        +bool is_published
+    }
+    class Notification {
+        +string title
+        +text message
+        +string notification_type
+        +bool is_read
+    }
+
+    User "1" --> "0..1" Admin
+    User "1" --> "0..1" Customer
+    User "1" --> "0..*" Notification
+    MenuCategory "1" --> "0..*" MenuItem
+    Customer "1" --> "0..1" Cart
+    Cart "1" --> "0..*" CartItem
+    MenuItem "1" --> "0..*" CartItem
+    Customer "1" --> "0..*" Order
+    Order "1" --> "1..*" OrderItem
+    Order "1" --> "0..*" Payment
+    Customer "1" --> "0..*" Reservation
+    CafeTable "1" --> "0..*" Reservation
+    Customer "1" --> "0..*" EventBooking
+    EventPackage "1" --> "0..*" EventBooking
+    Order "1" --> "0..1" Feedback

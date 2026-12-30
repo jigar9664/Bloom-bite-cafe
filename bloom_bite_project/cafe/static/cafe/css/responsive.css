@@ -197,8 +197,154 @@
   }
 }
 
-@media (min-width: 1200px) {
+/* Selective fluid container & responsive horizontal padding:
+   16px mobile, 24px tablet, 32px laptop, 48-64px (56px) large desktop */
+.container {
+  width: 100%;
+  max-width: 1760px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+@media (min-width: 768px) {
   .container {
-    max-width: 1170px;
+    max-width: 1760px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .container {
+    max-width: 1760px;
+    padding-left: 32px;
+    padding-right: 32px;
+  }
+
+  .food_section .menu-item-col {
+    flex: 0 0 33.333333%;
+    max-width: 33.333333%;
+  }
+
+  .admin_main {
+    padding: 28px 32px 36px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .container {
+    max-width: 1760px;
+    padding-left: 56px;
+    padding-right: 56px;
+  }
+
+  .admin_main {
+    padding: 28px 48px 40px;
+  }
+}
+
+@media (max-width: 991.98px) {
+  .bb_nav_wrap {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .bb_primary_nav {
+    flex-direction: row !important;
+    justify-content: flex-start;
+    overflow-x: auto;
+    white-space: nowrap;
+    gap: 4px;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .bb_primary_nav .nav-link {
+    padding: 4px 10px !important;
+    font-size: 13px;
+  }
+
+  .custom_nav-container .user_option {
+    justify-content: flex-end;
+    margin-top: 0;
+  }
+
+  .admin_order_queue_groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  body:not(.admin_shell_body):not(.admin_login_body) {
+    padding-bottom: 66px;
+  }
+
+  .bb-mobile-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 60px;
+    background: #14110f;
+    border-top: 1px solid rgba(212, 154, 58, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    z-index: 1040;
+    padding: 0 6px;
+  }
+
+  .bb_mob_nav_item {
+    position: relative;
+    background: transparent;
+    border: 0;
+    color: #d6cfc7;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 11px;
+    padding: 4px 8px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .bb_mob_nav_item.is-active,
+  .bb_mob_nav_item:hover {
+    color: #ffbe33;
+    text-decoration: none;
+  }
+
+  .bb_mob_badge {
+    position: absolute;
+    top: 0;
+    right: 4px;
+    min-width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #ffbe33;
+    color: #111111;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    padding: 0 4px;
+  }
+
+  .bb_mob_badge[data-count="0"] {
+    display: none;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .bb_primary_nav .nav-link {
+    padding: 4px 6px !important;
+    font-size: 11.5px;
+  }
+
+  .admin_order_queue_groups {
+    grid-template-columns: 1fr;
   }
 }

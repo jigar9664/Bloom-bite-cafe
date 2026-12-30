@@ -13,8 +13,8 @@
 
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=15" rel="stylesheet" />
-  <link href="{% static 'cafe/css/responsive.css' %}?v=2" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=17" rel="stylesheet" />
+  <link href="{% static 'cafe/css/responsive.css' %}?v=4" rel="stylesheet" />
 </head>
 
 <body class="admin_shell_body">
@@ -31,6 +31,24 @@
       </a>
     </div>
     <div class="admin_topbar_right">
+      <div class="admin_notif_wrap">
+        <button type="button" class="admin_icon_btn" id="adminNotifBellBtn" aria-label="Admin notifications" title="Admin Notifications">
+          <i class="fa fa-bell" aria-hidden="true"></i>
+          <span class="nav-icon-badge" id="adminNotifBadge" data-count="0">0</span>
+        </button>
+        <button type="button" class="admin_icon_btn" id="adminSoundToggle" aria-label="Toggle notification sound" title="Enable/Mute notification sound">
+          <i class="fa fa-volume-off" aria-hidden="true"></i>
+        </button>
+        <div class="admin_notif_popover" id="adminNotifPopover" hidden>
+          <div class="admin_notif_pop_head">
+            <strong>Live Alerts</strong>
+            <button type="button" class="admin_action_btn" id="adminMarkAllReadBtn">Mark all read</button>
+          </div>
+          <div id="adminNotifList" class="admin_notif_list">
+            <p class="text-muted text-center py-3 mb-0" style="font-size:13px;">Loading notifications...</p>
+          </div>
+        </div>
+      </div>
       <span class="admin_demo_pill" title="Authenticated Cafe Administrator">
         <span class="dot" aria-hidden="true"></span>
         {% if BB_DEMO_MODE %}Admin &middot; UI Demo{% else %}Admin{% endif %}
@@ -128,7 +146,7 @@
     window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
     window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
   </script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=17"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=18"></script>
 </body>
 
 </html>

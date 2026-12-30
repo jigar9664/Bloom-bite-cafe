@@ -45,6 +45,9 @@
     }
 
     function extractApiError(payload, fallback) {
+        if (payload && payload.detail) {
+            return String(payload.detail);
+        }
         if (payload && payload.error) {
             if (payload.error.details && typeof payload.error.details === "object") {
                 var firstKey = Object.keys(payload.error.details)[0];
@@ -85,9 +88,12 @@
     }
 
     function fetchCurrentUser() {
-        return fetch("/api/v1/auth/me/", { credentials: "same-origin" })
+        return fetch("/api/v1/auth/session/", { credentials: "same-origin" })
             .then(function (res) { return res.ok ? res.json() : null; })
-            .then(function (data) { currentUser = data; return data; })
+            .then(function (data) {
+                currentUser = (data && data.authenticated && data.role === "customer") ? data.customer : null;
+                return currentUser;
+            })
             .catch(function () { currentUser = null; return null; });
     }
 
@@ -149,20 +155,28 @@
         });
     }
 
+    function updateCustomerNotifBadge() {
+        var count = Number(customerUnreadCount || 0);
+        $("#navNotifBadge").text(count).attr("data-count", count);
+    }
+
     function fetchCustomerNotifications() {
         if (!currentUser) {
             customerNotifications = [];
             customerUnreadCount = 0;
+            updateCustomerNotifBadge();
             return Promise.resolve();
         }
         return apiRequest("GET", "/api/v1/notifications/")
             .then(function (data) {
                 customerNotifications = (data && data.results) || [];
                 customerUnreadCount = (data && data.unread_count) || 0;
+                updateCustomerNotifBadge();
             })
             .catch(function () {
                 customerNotifications = [];
                 customerUnreadCount = 0;
+                updateCustomerNotifBadge();
             });
     }
 
@@ -283,6 +297,7 @@
             '        <button type="button" class="bb_btn_secondary btn-sm" id="coRemoveCouponBtn" style="display:none;white-space:nowrap;">Remove</button>' +
             '      </div>' +
             '      <div id="coCouponFeedback" class="booking_feedback mt-1" role="status" aria-live="polite"></div>' +
+            '      <div id="bbEligibleCouponsList" class="bb_coupon_chips"></div>' +
             '    </div>' +
             '    <p class="mb-3 text-muted" style="font-size:13.5px;"><strong>Dine-in &amp; counter pickup only.</strong> Home delivery is not offered.</p>' +
             '    <form id="bbCheckoutForm" novalidate>' +
@@ -359,14 +374,36 @@
             '  </div>' +
             '</div>' +
 
-            /* Account Modal (PDF Customer Table: Register, Login, Profile, Orders, Bookings) */
+            /* Account Modal (Profile, Login, Sign Up, Forgot Password, Change Password) */
             '<div class="bb_overlay" id="bbAccountOverlay" role="dialog" aria-modal="true" aria-labelledby="bbAccountTitle">' +
             '  <div class="bb_dialog">' +
             '    <div class="bb_dialog_header">' +
-            '      <h3 id="bbAccountTitle">Customer Account</h3>' +
+            '      <h3 id="bbAccountTitle">My Account</h3>' +
             '      <button type="button" class="bb_close_btn" data-bb-close aria-label="Close account">&times;</button>' +
             '    </div>' +
             '    <div id="bbAccountBody"></div>' +
+            '  </div>' +
+            '</div>' +
+
+            /* Right-Side Sliding My Activity Drawer (My Orders & My Bookings) */
+            '<div class="bb_overlay bb_overlay--drawer" id="bbActivityOverlay" role="dialog" aria-modal="true" aria-labelledby="bbActivityTitle">' +
+            '  <div class="bb_dialog">' +
+            '    <div class="bb_dialog_header">' +
+            '      <h3 id="bbActivityTitle">My Activity</h3>' +
+            '      <button type="button" class="bb_close_btn" data-bb-close aria-label="Close activity">&times;</button>' +
+            '    </div>' +
+            '    <div class="bb_drawer_body" id="bbActivityBody"></div>' +
+            '  </div>' +
+            '</div>' +
+
+            /* Right-Side Sliding Notifications Drawer */
+            '<div class="bb_overlay bb_overlay--drawer" id="bbNotificationsOverlay" role="dialog" aria-modal="true" aria-labelledby="bbNotificationsTitle">' +
+            '  <div class="bb_dialog">' +
+            '    <div class="bb_dialog_header">' +
+            '      <h3 id="bbNotificationsTitle">Notifications</h3>' +
+            '      <button type="button" class="bb_close_btn" data-bb-close aria-label="Close notifications">&times;</button>' +
+            '    </div>' +
+            '    <div class="bb_drawer_body" id="bbNotificationsBody"></div>' +
             '  </div>' +
             '</div>';
 
@@ -451,30 +488,31 @@
             });
     }
 
-    // Account modal rendering
+    // Account modal rendering (Profile, Login, Sign Up, Forgot Password, Reset Password)
     var activeAccountTab = "login";
-    function renderAccountModal() {
-        var totalBookingsCount = customerReservations.length + customerEvents.length;
-        var $body = $("#bbAccountBody");
-
-        var tabsHtml = '' +
-            '<div class="bb_tabs">' +
-            (currentUser
-                ? '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "profile" ? "active" : "") + '" data-acc-tab="profile"><i class="fa fa-user" aria-hidden="true"></i> Profile</button>'
-                : '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "login" ? "active" : "") + '" data-acc-tab="login"><i class="fa fa-sign-in" aria-hidden="true"></i> Login</button>' +
-                  '<button type="button" class="bb_tab_btn ' + (activeAccountTab === "register" ? "active" : "") + '" data-acc-tab="register"><i class="fa fa-user-plus" aria-hidden="true"></i> Register</button>') +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "orders" ? "active" : "") + '" data-acc-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> Orders (' + customerOrders.length + ')</button>' +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "bookings" ? "active" : "") + '" data-acc-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> Bookings (' + totalBookingsCount + ')</button>' +
-            '  <button type="button" class="bb_tab_btn ' + (activeAccountTab === "notifications" ? "active" : "") + '" data-acc-tab="notifications"><i class="fa fa-bell" aria-hidden="true"></i> Alerts' + (customerUnreadCount ? ' (' + customerUnreadCount + ')' : '') + '</button>' +
+    var pendingResetToken = "";
+    function pwdInputHtml(id, placeholder, autocompleteAttr, required) {
+        return '' +
+            '<div class="bb_pwd_wrap">' +
+            '  <input id="' + id + '" type="password" class="form-control"' + (required ? ' required' : '') + ' autocomplete="' + autocompleteAttr + '" placeholder="' + placeholder + '">' +
+            '  <button type="button" class="bb_pwd_toggle js-toggle-password" data-target="#' + id + '" aria-label="Show password"><i class="fa fa-eye" aria-hidden="true"></i></button>' +
             '</div>';
+    }
 
+    function renderAccountModal() {
+        var $body = $("#bbAccountBody");
         var content = "";
+
         if (!currentUser && activeAccountTab === "login") {
             content = '' +
                 '<form id="bbLoginForm" novalidate>' +
                 '  <div class="form-group"><label for="loginEmail">Email</label><input id="loginEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
-                '  <div class="form-group"><label for="loginPass">Password</label><input id="loginPass" type="password" class="form-control" required autocomplete="current-password" placeholder="Enter password"></div>' +
-                '  <button type="submit" class="bb_btn_primary w-100">Sign In</button>' +
+                '  <div class="form-group"><label for="loginPass">Password</label>' + pwdInputHtml("loginPass", "Enter password", "current-password", true) + '</div>' +
+                '  <div class="d-flex justify-content-between align-items-center mb-3" style="font-size:13px;">' +
+                '    <button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="forgot">Forgot password?</button>' +
+                '    <button type="button" class="btn btn-link p-0" style="color:#d6cfc7;" data-acc-tab="register">Need an account? <strong style="color:#ffbe33;">Sign Up</strong></button>' +
+                '  </div>' +
+                '  <button type="submit" class="bb_btn_primary w-100">Login</button>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "register") {
@@ -484,11 +522,31 @@
                 '  <div class="form-group"><label for="regEmail">Email</label><input id="regEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
                 '  <div class="form-group"><label for="regPhone">Phone Number</label><input id="regPhone" type="tel" class="form-control" required placeholder="9876543210"></div>' +
                 '  <div class="form-group"><label for="regAddr">City / Area <small class="text-muted">(Optional — Dine-in only)</small></label><input id="regAddr" type="text" class="form-control" placeholder="e.g. Ahmedabad"></div>' +
-                '  <div class="form-group"><label for="regPass">Password</label><input id="regPass" type="password" class="form-control" required autocomplete="new-password" placeholder="At least 8 characters"></div>' +
-                '  <button type="submit" class="bb_btn_primary w-100">Create Account</button>' +
+                '  <div class="form-group"><label for="regPass">Password</label>' + pwdInputHtml("regPass", "At least 8 characters", "new-password", true) + '</div>' +
+                '  <button type="submit" class="bb_btn_primary w-100">Sign Up</button>' +
+                '  <div class="text-center mt-2" style="font-size:13px;">Already registered? <button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
-        } else if (currentUser && activeAccountTab === "profile") {
+        } else if (!currentUser && activeAccountTab === "forgot") {
+            content = '' +
+                '<form id="bbForgotForm" novalidate>' +
+                '  <p class="text-muted" style="font-size:13.5px;">Enter your registered customer email. If SMTP email delivery is configured on the server, we will send a single-use 15-minute reset link.</p>' +
+                '  <div class="form-group"><label for="forgotEmail">Registered Email</label><input id="forgotEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
+                '  <button type="submit" class="bb_btn_primary w-100">Send Reset Link</button>' +
+                '  <div class="text-center mt-2" style="font-size:13px;"><button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
+                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '</form>';
+        } else if (!currentUser && activeAccountTab === "reset_confirm") {
+            content = '' +
+                '<form id="bbResetConfirmForm" novalidate>' +
+                '  <p class="text-muted" style="font-size:13.5px;">Set a new password for your customer account.</p>' +
+                '  <input type="hidden" id="resetTokenInput" value="' + esc(pendingResetToken) + '">' +
+                '  <div class="form-group"><label for="resetNewPw">New Password</label>' + pwdInputHtml("resetNewPw", "At least 8 characters", "new-password", true) + '</div>' +
+                '  <div class="form-group"><label for="resetConfirmPw">Confirm New Password</label>' + pwdInputHtml("resetConfirmPw", "Repeat new password", "new-password", true) + '</div>' +
+                '  <button type="submit" class="bb_btn_primary w-100">Reset Password</button>' +
+                '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '</form>';
+        } else if (currentUser) {
             var initials = (currentUser.full_name || currentUser.email || "U").trim().charAt(0).toUpperCase();
             content = '' +
                 '<div class="bb_profile_hero">' +
@@ -511,56 +569,99 @@
                 '  <button type="submit" class="bb_btn_primary">Save Profile</button>' +
                 '  <div id="bbProfileFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>' +
-                '<form id="bbPasswordForm" class="bb_record_card mb-0" novalidate>' +
-                '  <strong class="d-block mb-2">Change Password</strong>' +
-                '  <div class="row">' +
-                '    <div class="col-sm-6 form-group mb-2"><label for="pwCurrent">Current Password</label><input id="pwCurrent" type="password" class="form-control" required autocomplete="current-password"></div>' +
-                '    <div class="col-sm-6 form-group mb-2"><label for="pwNew">New Password</label><input id="pwNew" type="password" class="form-control" required autocomplete="new-password" placeholder="At least 8 chars"></div>' +
+                '<div class="bb_record_card mb-0">' +
+                '  <div class="d-flex justify-content-between align-items-center">' +
+                '    <strong>Password &amp; Security</strong>' +
+                '    <button type="button" class="bb_btn_secondary btn-sm" id="bbTogglePwBtn" aria-expanded="false">Change Password</button>' +
                 '  </div>' +
-                '  <button type="submit" class="bb_btn_primary">Update Password</button>' +
-                '  <div id="bbPasswordFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
-                '</form>';
-        } else if (activeAccountTab === "orders") {
-            if (!currentUser) {
-                content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your in-cafe order history and Razorpay receipts.</div>';
-            } else {
-                content = customerOrders.length
-                    ? customerOrders.map(function (ord) {
-                        var summary = (ord.items || []).map(function (it) { return it.quantity + "x " + it.item_name_snapshot; }).join(", ");
-                        var pay = (ord.payments && ord.payments[0]) || null;
-                        var isZeroSettled = Number(ord.total_amount || 0) <= 0 && !pay;
-                        var serviceTxt = ord.table_label || "Counter Pickup";
-                        var dateTxt = ord.created_at ? ord.created_at.slice(0, 10) : "";
-                        var payStatus = isZeroSettled ? "PAID" : ((pay && pay.payment_status) || "PENDING");
-                        var payLabel = isZeroSettled
-                            ? "Fully Discounted (" + esc(ord.coupon_code_snapshot || "COUPON") + ")"
-                            : esc((pay && pay.payment_method) || "-");
-                        var canRetryPay = !isZeroSettled && pay && pay.payment_method && pay.payment_method !== "CASH" &&
-                            (payStatus === "PENDING" || payStatus === "FAILED") &&
-                            ord.order_status !== "CANCELLED";
-                        var txnHtml = (pay && pay.transaction_ref) ? '<div class="text-muted mt-1" style="font-size:12px;">Txn Ref: <code>' + esc(pay.transaction_ref) + '</code></div>' : '';
-                        var retryHtml = canRetryPay
-                            ? '<button type="button" class="bb_btn_primary btn-sm" data-retry-pay-order="' + esc(ord.id) + '" data-order-number="' + esc(ord.order_number) + '" data-order-total="' + esc(ord.total_amount) + '">Pay with Razorpay</button>'
-                            : '';
-                        return '' +
-                            '<div class="bb_record_card">' +
-                            '  <div class="d-flex justify-content-between align-items-center mb-1">' +
-                            '    <div><strong>' + esc(ord.order_number) + '</strong> <span class="text-muted" style="font-size:12.5px;">&middot; ' + esc(serviceTxt) + ' &middot; ' + esc(dateTxt) + '</span></div>' +
-                            '    <span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span>' +
-                            '  </div>' +
-                            '  <div class="bb_order_items">' + esc(summary || "In-cafe order") + '</div>' +
-                            '  <div class="bb_order_footer">' +
-                            '    <div><strong>' + formatINR(ord.total_amount) + '</strong> <span class="text-muted" style="font-size:13px;">' + (isZeroSettled ? '&middot; ' : 'via ') + payLabel + '</span> <span class="status_badge ' + statusClass(payStatus) + '">' + esc(isZeroSettled ? "SETTLED" : payStatus) + '</span>' + txnHtml + '</div>' +
-                            retryHtml +
-                            '  </div>' +
-                            '</div>';
-                    }).join("")
-                    : '<div class="bb_record_card text-center text-muted mb-0">No orders yet. Add menu items to your cart and place an in-cafe order.</div>';
-            }
-        } else if (activeAccountTab === "bookings") {
-            if (!currentUser) {
-                content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your in-cafe table reservations and event bookings.</div>';
-            } else if (!customerReservations.length && !customerEvents.length) {
+                '  <form id="bbPasswordForm" class="mt-3" style="display:none;" novalidate>' +
+                '    <div class="form-group mb-2"><label for="pwCurrent">Current Password</label>' + pwdInputHtml("pwCurrent", "Current password", "current-password", true) + '</div>' +
+                '    <div class="form-group mb-2"><label for="pwNew">New Password</label>' + pwdInputHtml("pwNew", "At least 8 characters", "new-password", true) + '</div>' +
+                '    <button type="submit" class="bb_btn_primary">Update Password</button>' +
+                '    <div id="bbPasswordFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
+                '  </form>' +
+                '</div>';
+        }
+
+        $body.html(content);
+    }
+
+    function buildOrderTimelineHtml(ordStatus) {
+        if (ordStatus === "CANCELLED") {
+            return '' +
+                '<div class="bb_order_timeline" aria-label="Order timeline">' +
+                '  <div class="bb_tl_step is-done"><span class="bb_tl_dot"></span>Placed</div>' +
+                '  <div class="bb_tl_step is-cancelled"><span class="bb_tl_dot"></span>Cancelled</div>' +
+                '</div>';
+        }
+        var prepDone = ordStatus === "PREPARING" || ordStatus === "READY" || ordStatus === "COMPLETED";
+        var readyDone = ordStatus === "READY" || ordStatus === "COMPLETED";
+        var compDone = ordStatus === "COMPLETED";
+        return '' +
+            '<div class="bb_order_timeline" aria-label="Order timeline">' +
+            '  <div class="bb_tl_step ' + (prepDone ? 'is-done' : '') + '"><span class="bb_tl_dot"></span>Preparing</div>' +
+            '  <div class="bb_tl_step ' + (readyDone ? 'is-done' : '') + '"><span class="bb_tl_dot"></span>Ready</div>' +
+            '  <div class="bb_tl_step ' + (compDone ? 'is-done' : '') + '"><span class="bb_tl_dot"></span>Completed</div>' +
+            '</div>';
+    }
+
+    var activeActivityTab = "orders";
+    function renderActivityDrawer() {
+        var totalBookingsCount = customerReservations.length + customerEvents.length;
+        var $body = $("#bbActivityBody");
+        var tabsHtml = '' +
+            '<div class="bb_tabs">' +
+            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "orders" ? "active" : "") + '" data-act-tab="orders"><i class="fa fa-shopping-bag" aria-hidden="true"></i> My Orders (' + customerOrders.length + ')</button>' +
+            '  <button type="button" class="bb_tab_btn ' + (activeActivityTab === "bookings" ? "active" : "") + '" data-act-tab="bookings"><i class="fa fa-calendar" aria-hidden="true"></i> My Bookings (' + totalBookingsCount + ')</button>' +
+            '</div>';
+
+        var content = "";
+        if (!currentUser) {
+            content = '' +
+                '<div class="bb_record_card text-center">' +
+                '  <p class="text-muted mb-3">Sign in to view your orders, receipts, table reservations, and event bookings.</p>' +
+                '  <button type="button" class="bb_btn_primary btn-sm js-open-account">Login / Sign Up</button>' +
+                '</div>';
+        } else if (activeActivityTab === "orders") {
+            content = customerOrders.length
+                ? customerOrders.map(function (ord) {
+                    var summary = (ord.items || []).map(function (it) { return it.quantity + "x " + it.item_name_snapshot; }).join(", ");
+                    var pay = (ord.payments && ord.payments[0]) || null;
+                    var isZeroSettled = Number(ord.total_amount || 0) <= 0 && !pay;
+                    var serviceTxt = ord.table_label || "Counter Pickup";
+                    var dateTxt = ord.created_at ? ord.created_at.slice(0, 10) : "";
+                    var payStatus = isZeroSettled ? "PAID" : ((pay && pay.payment_status) || "PENDING");
+                    var payLabel = isZeroSettled
+                        ? "Fully Discounted (" + esc(ord.coupon_code_snapshot || "COUPON") + ")"
+                        : esc((pay && pay.payment_method) || "-");
+                    var canRetryPay = !isZeroSettled && pay && pay.payment_method && pay.payment_method !== "CASH" &&
+                        (payStatus === "PENDING" || payStatus === "FAILED") &&
+                        ord.order_status !== "CANCELLED";
+                    var txnHtml = (pay && pay.transaction_ref) ? '<div class="text-muted mt-1" style="font-size:12px;">Txn Ref: <code>' + esc(pay.transaction_ref) + '</code></div>' : '';
+                    var retryHtml = canRetryPay
+                        ? '<button type="button" class="bb_btn_primary btn-sm" data-retry-pay-order="' + esc(ord.id) + '" data-order-number="' + esc(ord.order_number) + '" data-order-total="' + esc(ord.total_amount) + '">Pay with Razorpay</button>'
+                        : '';
+                    return '' +
+                        '<div class="bb_record_card">' +
+                        '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                        '    <div><strong>' + esc(ord.order_number) + '</strong> <span class="text-muted" style="font-size:12.5px;">&middot; ' + esc(serviceTxt) + ' &middot; ' + esc(dateTxt) + '</span></div>' +
+                        '    <span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span>' +
+                        '  </div>' +
+                        '  <div class="bb_order_items">' + esc(summary || "In-cafe order") + '</div>' +
+                        buildOrderTimelineHtml(ord.order_status) +
+                        '  <div class="bb_order_footer">' +
+                        '    <div><strong>' + formatINR(ord.total_amount) + '</strong> <span class="text-muted" style="font-size:13px;">' + (isZeroSettled ? '&middot; ' : 'via ') + payLabel + '</span> <span class="status_badge ' + statusClass(payStatus) + '">' + esc(isZeroSettled ? "SETTLED" : payStatus) + '</span>' + txnHtml + '</div>' +
+                        '    <div class="d-flex flex-wrap" style="gap:6px;">' +
+                        retryHtml +
+                        '      <button type="button" class="admin_action_btn" data-reorder-order="' + esc(ord.id) + '">Reorder</button>' +
+                        '      <a class="admin_action_btn" href="/api/v1/orders/' + esc(ord.id) + '/receipt/?download=1" target="_blank" rel="noopener">Receipt</a>' +
+                        '    </div>' +
+                        '  </div>' +
+                        '</div>';
+                }).join("")
+                : '<div class="bb_record_card text-center text-muted mb-0">No orders yet. Add menu items to your cart and place an in-cafe order.</div>';
+        } else {
+            if (!customerReservations.length && !customerEvents.length) {
                 content = '<div class="bb_record_card text-center text-muted mb-0">No reservations or event bookings yet. Visit Events &amp; Table to book.</div>';
             } else {
                 var resHtml = customerReservations.map(function (r) {
@@ -593,32 +694,41 @@
                 }).join("");
                 content = resHtml + evtHtml;
             }
-        } else {
-            if (!currentUser) {
-                content = '<div class="bb_record_card text-center text-muted mb-0">Sign in to view your order, payment, reservation, and event notifications.</div>';
-            } else {
-                var headerHtml = '<div class="bb_notif_header">' +
-                    '  <span class="text-muted" style="font-size:13.5px;"><strong>' + esc(customerUnreadCount) + '</strong> unread</span>' +
-                    (customerUnreadCount > 0 ? '<button type="button" class="admin_action_btn" id="bbMarkAllReadBtn">Mark all as read</button>' : '') +
-                    '</div>';
-                var listHtml = customerNotifications.length
-                    ? customerNotifications.map(function (n) {
-                        var dateTxt = n.created_at ? n.created_at.slice(0, 16).replace("T", " ") : "";
-                        return '' +
-                            '<div class="bb_notif_item ' + (n.is_read ? '' : 'is-unread') + '" data-read-notif="' + esc(n.id) + '">' +
-                            '  <div class="d-flex justify-content-between align-items-center mb-1">' +
-                            '    <strong>' + (n.is_read ? '' : '<span class="bb_notif_dot" aria-hidden="true"></span>') + esc(n.title) + '</strong>' +
-                            '    <small class="text-muted">' + esc(dateTxt) + '</small>' +
-                            '  </div>' +
-                            '  <p class="mb-0" style="font-size:13.5px;">' + esc(n.message) + '</p>' +
-                            '</div>';
-                    }).join("")
-                    : '<div class="bb_record_card text-center text-muted mb-0">No notifications yet.</div>';
-                content = headerHtml + listHtml;
-            }
         }
-
         $body.html(tabsHtml + content);
+    }
+
+    function renderNotificationsDrawer() {
+        var $body = $("#bbNotificationsBody");
+        if (!currentUser) {
+            $body.html(
+                '<div class="bb_record_card text-center">' +
+                '  <p class="text-muted mb-3">Sign in to view your order, payment, reservation, and event notifications.</p>' +
+                '  <button type="button" class="bb_btn_primary btn-sm js-open-account">Login / Sign Up</button>' +
+                '</div>'
+            );
+            return;
+        }
+        var headerHtml = '<div class="bb_notif_header">' +
+            '  <span class="text-muted" style="font-size:13.5px;"><strong>' + esc(customerUnreadCount) + '</strong> unread</span>' +
+            (customerUnreadCount > 0 ? '<button type="button" class="admin_action_btn" id="bbMarkAllReadBtn">Mark all as read</button>' : '') +
+            '</div>';
+        var listHtml = customerNotifications.length
+            ? customerNotifications.map(function (n) {
+                var dateTxt = n.created_at ? n.created_at.slice(0, 16).replace("T", " ") : "";
+                var targetTab = (n.notification_type === "RESERVATION" || n.notification_type === "EVENT_BOOKING") ? "bookings" : "orders";
+                return '' +
+                    '<div class="bb_notif_item ' + (n.is_read ? '' : 'is-unread') + '" data-read-notif="' + esc(n.id) + '">' +
+                    '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                    '    <strong>' + (n.is_read ? '' : '<span class="bb_notif_dot" aria-hidden="true"></span>') + esc(n.title) + '</strong>' +
+                    '    <small class="text-muted">' + esc(dateTxt) + '</small>' +
+                    '  </div>' +
+                    '  <p class="mb-2" style="font-size:13.5px;">' + esc(n.message) + '</p>' +
+                    '  <button type="button" class="admin_action_btn" data-notif-goto="' + targetTab + '">View in My Activity</button>' +
+                    '</div>';
+            }).join("")
+            : '<div class="bb_record_card text-center text-muted mb-0">No notifications yet.</div>';
+        $body.html(headerHtml + listHtml);
     }
 
     // Dynamic Public Menu Loader (home.html & menu.html)
@@ -1454,6 +1564,32 @@
         }).catch(function () {});
     }
 
+    function orderWaitMinutes(createdIso) {
+        if (!createdIso) { return 0; }
+        var ts = Date.parse(createdIso);
+        if (isNaN(ts)) { return 0; }
+        return Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    }
+
+    function fastOrderActionsHtml(ord) {
+        if (ord.order_status === "PREPARING") {
+            return '' +
+                '<div class="admin_fast_actions">' +
+                '  <button type="button" class="admin_action_btn" data-order-action="' + ord.id + '" data-next-status="READY">Mark Ready</button>' +
+                '  <button type="button" class="admin_action_btn" data-order-action="' + ord.id + '" data-next-status="COMPLETED">Complete</button>' +
+                '  <button type="button" class="admin_action_btn" data-order-action="' + ord.id + '" data-next-status="CANCELLED">Cancel</button>' +
+                '</div>';
+        }
+        if (ord.order_status === "READY") {
+            return '' +
+                '<div class="admin_fast_actions">' +
+                '  <button type="button" class="admin_action_btn" data-order-action="' + ord.id + '" data-next-status="COMPLETED">Complete</button>' +
+                '  <button type="button" class="admin_action_btn" data-order-action="' + ord.id + '" data-next-status="CANCELLED">Cancel</button>' +
+                '</div>';
+        }
+        return '<span class="text-muted" style="font-size:12px;">Closed</span>';
+    }
+
     function loadAdminOrdersPortal() {
         fetch("/api/v1/admin/orders/", { credentials: "same-origin" })
             .then(function (r) {
@@ -1461,6 +1597,7 @@
                 return r.json();
             })
             .then(function (orders) {
+                var thresholdMins = Number($("#adminWaitThreshold").val() || 15);
 
                 if ($("#adminRecentOrdersTbody").length) {
                     $("#adminRecentOrdersTbody").html(
@@ -1476,30 +1613,61 @@
                     );
                 }
 
+                if ($("#adminOrderQueueGroups").length) {
+                    var statuses = ["PREPARING", "READY", "COMPLETED", "CANCELLED"];
+                    var labels = { PREPARING: "Preparing", READY: "Ready", COMPLETED: "Completed", CANCELLED: "Cancelled" };
+                    var colsHtml = statuses.map(function (st) {
+                        var list = orders.filter(function (o) { return o.order_status === st; });
+                        var cardsHtml = list.slice(0, 8).map(function (ord) {
+                            var waitMins = orderWaitMinutes(ord.created_at);
+                            var isActiveWait = (st === "PREPARING" || st === "READY");
+                            var isOverdue = isActiveWait && waitMins >= thresholdMins;
+                            var waitHtml = isActiveWait
+                                ? '<span class="wait_badge ' + (isOverdue ? 'is-overdue' : '') + '">' + waitMins + 'm waiting</span>'
+                                : '';
+                            return '' +
+                                '<div class="admin_queue_card ' + (isOverdue ? 'is-long-wait' : '') + '">' +
+                                '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                                '    <strong>' + esc(ord.order_number) + '</strong>' +
+                                waitHtml +
+                                '  </div>' +
+                                '  <div class="text-muted mb-2" style="font-size:11.5px;">' + esc(ord.customer_name) + ' &middot; ' + esc(ord.table_label || "Counter") + ' &middot; ' + formatINR(ord.total_amount) + '</div>' +
+                                fastOrderActionsHtml(ord) +
+                                '</div>';
+                        }).join("");
+                        return '' +
+                            '<div class="admin_queue_col">' +
+                            '  <div class="admin_queue_col_head"><span>' + labels[st] + '</span><span>' + list.length + '</span></div>' +
+                            (cardsHtml || '<p class="text-muted mb-0" style="font-size:12px;">No orders</p>') +
+                            '</div>';
+                    }).join("");
+                    $("#adminOrderQueueGroups").html(colsHtml);
+                }
+
                 if ($("#adminOrdersTbody").length) {
                     $("#adminOrdersTbody").html(
                         orders.length ? orders.map(function (ord) {
                             var itemsTxt = (ord.items || []).map(function (it) { return it.quantity + "x " + it.item_name_snapshot; }).join(", ");
                             var pay = (ord.payments && ord.payments[0]) || {};
                             var serviceTxt = ord.table_label || "Counter Pickup";
+                            var waitMins = orderWaitMinutes(ord.created_at);
+                            var isActiveWait = (ord.order_status === "PREPARING" || ord.order_status === "READY");
+                            var isOverdue = isActiveWait && waitMins >= thresholdMins;
+                            var waitCell = isActiveWait
+                                ? '<span class="wait_badge ' + (isOverdue ? 'is-overdue' : '') + '">' + waitMins + ' min</span>'
+                                : '<span class="text-muted" style="font-size:12px;">&mdash;</span>';
                             return '' +
-                                '<tr>' +
+                                '<tr class="' + (isOverdue ? 'is-long-wait' : '') + '">' +
                                 '  <td><strong>' + esc(ord.order_number) + '</strong></td>' +
                                 '  <td>' + esc(ord.customer_name) + '<br><small class="text-muted">' + esc(serviceTxt) + '</small></td>' +
                                 '  <td>' + esc(itemsTxt) + '</td>' +
                                 '  <td>' + formatINR(ord.total_amount) + '</td>' +
+                                '  <td>' + waitCell + '</td>' +
                                 '  <td>' + esc(pay.payment_method || "-") + ' (' + esc(pay.payment_status || "") + ')</td>' +
                                 '  <td><span class="status_badge ' + statusClass(ord.order_status) + '">' + esc(ord.order_status) + '</span></td>' +
-                                '  <td>' +
-                                '    <select class="admin_status_select" data-order-select="' + ord.id + '" aria-label="Update status for ' + esc(ord.order_number) + '">' +
-                                '      <option value="PREPARING"' + (ord.order_status === "PREPARING" ? " selected" : "") + '>Preparing</option>' +
-                                '      <option value="READY"' + (ord.order_status === "READY" ? " selected" : "") + '>Ready</option>' +
-                                '      <option value="COMPLETED"' + (ord.order_status === "COMPLETED" ? " selected" : "") + '>Completed</option>' +
-                                '      <option value="CANCELLED"' + (ord.order_status === "CANCELLED" ? " selected" : "") + '>Cancelled</option>' +
-                                '    </select>' +
-                                '  </td>' +
+                                '  <td>' + fastOrderActionsHtml(ord) + '</td>' +
                                 '</tr>';
-                        }).join("") : '<tr><td colspan="7" class="text-muted text-center py-3">No orders yet.</td></tr>'
+                        }).join("") : '<tr><td colspan="8" class="text-muted text-center py-3">No orders yet.</td></tr>'
                     );
                 }
 
@@ -1649,31 +1817,35 @@
             displayYear.innerHTML = new Date().getFullYear();
         }
 
-        injectSharedModals();
-        updateCartBadge();
-        loadPublicMenu();
-        fetchTables();
-        fetchEventPackages();
-        fetchPublicFeedback().then(renderFeedbackList);
-        renderAdminPortal();
+        var isAdminPage = Boolean($("#adminDashboard").length || $("#adminLoginForm").length);
         ensureCsrfCookie();
-        fetchCurrentUser().then(function () {
-            if (currentUser && $("#bookName").length) {
-                $("#bookName").val(currentUser.full_name || "");
-                $("#bookPhone").val(currentUser.phone_no || "");
-                $("#bookEmail").val(currentUser.email || "");
-            }
-            return Promise.all([
-                fetchCart(),
-                fetchCustomerOrders(),
-                fetchCustomerBookings(),
-                fetchCustomerNotifications(),
-                fetchCustomerFeedbackData()
-            ]);
-        }).then(function () {
-            renderSavedBookings();
-            renderFeedbackList();
-        });
+        renderAdminPortal();
+
+        if (!isAdminPage) {
+            injectSharedModals();
+            updateCartBadge();
+            loadPublicMenu();
+            fetchTables();
+            fetchEventPackages();
+            fetchPublicFeedback().then(renderFeedbackList);
+            fetchCurrentUser().then(function () {
+                if (currentUser && $("#bookName").length) {
+                    $("#bookName").val(currentUser.full_name || "");
+                    $("#bookPhone").val(currentUser.phone_no || "");
+                    $("#bookEmail").val(currentUser.email || "");
+                }
+                return Promise.all([
+                    fetchCart(),
+                    fetchCustomerOrders(),
+                    fetchCustomerBookings(),
+                    fetchCustomerNotifications(),
+                    fetchCustomerFeedbackData()
+                ]);
+            }).then(function () {
+                renderSavedBookings();
+                renderFeedbackList();
+            });
+        }
 
         if (typeof $.fn.niceSelect === "function" && $("select.nice-select").length) {
             $("select.nice-select").niceSelect();
@@ -1688,21 +1860,117 @@
             });
         });
 
-        // Open Account Modal
-        $(document).on("click", ".js-open-account", function (e) {
+        // Open My Activity Drawer
+        $(document).on("click", ".js-open-activity", function (e) {
             e.preventDefault();
             fetchCurrentUser().then(function () {
                 return Promise.all([
                     fetchCustomerOrders(),
-                    fetchCustomerBookings(),
-                    fetchCustomerNotifications()
+                    fetchCustomerBookings()
                 ]);
             }).then(function () {
+                renderActivityDrawer();
+                openOverlay("#bbActivityOverlay");
+            });
+        });
+
+        // Open Notifications Drawer (auto-marks unread as read while keeping full history)
+        $(document).on("click", ".js-open-notifications", function (e) {
+            e.preventDefault();
+            fetchCurrentUser().then(function () {
+                return fetchCustomerNotifications();
+            }).then(function () {
+                renderNotificationsDrawer();
+                openOverlay("#bbNotificationsOverlay");
+                if (currentUser && customerUnreadCount > 0) {
+                    customerUnreadCount = 0;
+                    updateCustomerNotifBadge();
+                    apiRequest("POST", "/api/v1/notifications/read-all/")
+                        .then(function () { return fetchCustomerNotifications(); })
+                        .then(function () { renderNotificationsDrawer(); })
+                        .catch(function () {});
+                }
+            });
+        });
+
+        $(document).on("click", "[data-act-tab]", function () {
+            activeActivityTab = $(this).attr("data-act-tab") || "orders";
+            renderActivityDrawer();
+        });
+
+        $(document).on("click", "[data-notif-goto]", function (e) {
+            e.stopPropagation();
+            activeActivityTab = $(this).attr("data-notif-goto") || "orders";
+            renderActivityDrawer();
+            openOverlay("#bbActivityOverlay");
+        });
+
+        // Show / Hide Password toggle
+        $(document).on("click", ".js-toggle-password", function () {
+            var $btn = $(this);
+            var $inp = $($btn.attr("data-target"));
+            if (!$inp.length) { return; }
+            var show = $inp.attr("type") === "password";
+            $inp.attr("type", show ? "text" : "password");
+            $btn.attr("aria-label", show ? "Hide password" : "Show password");
+            $btn.find("i").toggleClass("fa-eye", !show).toggleClass("fa-eye-slash", show);
+        });
+
+        // Toggle Change Password form inside Account Modal
+        $(document).on("click", "#bbTogglePwBtn", function () {
+            var $form = $("#bbPasswordForm");
+            var open = $form.is(":visible");
+            $form.slideToggle(160);
+            $(this).attr("aria-expanded", !open ? "true" : "false");
+        });
+
+        // Reorder from past/current order (never auto-charges)
+        $(document).on("click", "[data-reorder-order]", function () {
+            var $btn = $(this);
+            var id = $btn.attr("data-reorder-order");
+            $btn.prop("disabled", true).text("Adding...");
+            apiRequest("POST", "/api/v1/orders/" + id + "/reorder/")
+                .then(function (res) {
+                    currentCart = res.cart || currentCart;
+                    updateCartBadge();
+                    renderCart();
+                    openOverlay("#bbCartOverlay");
+                    var msg = res.detail || "Items added to cart.";
+                    if (res.skipped_items && res.skipped_items.length) {
+                        msg += " Skipped sold-out: " + res.skipped_items.map(function (s) { return s.name; }).join(", ") + ".";
+                    }
+                    if (res.price_changed) {
+                        msg += " Note: current menu prices applied.";
+                    }
+                    showToast(msg);
+                })
+                .catch(function (err) {
+                    $btn.prop("disabled", false).text("Reorder");
+                    showToast(err.message);
+                });
+        });
+
+        // Open Account Modal
+        $(document).on("click", ".js-open-account", function (e) {
+            e.preventDefault();
+            fetchCurrentUser().then(function () {
                 activeAccountTab = currentUser ? "profile" : "login";
                 renderAccountModal();
                 openOverlay("#bbAccountOverlay");
             });
         });
+
+        // Auto-open Reset Password modal if ?reset_token= is in URL
+        try {
+            var urlParams = new URLSearchParams(window.location.search);
+            var urlResetToken = urlParams.get("reset_token");
+            if (urlResetToken) {
+                pendingResetToken = urlResetToken;
+                activeAccountTab = "reset_confirm";
+                renderAccountModal();
+                openOverlay("#bbAccountOverlay");
+            }
+        } catch (err) {}
 
         // Close overlays
         $(document).on("click", "[data-bb-close]", closeOverlays);
@@ -1807,6 +2075,36 @@
             $("#coCashAmount").text(formatINR(finalTotal));
         }
 
+        function loadEligibleCoupons() {
+            var $list = $("#bbEligibleCouponsList");
+            if (!$list.length || !currentUser) { return; }
+            $list.html('<span class="text-muted" style="font-size:12px;">Checking available coupons...</span>');
+            apiRequest("GET", "/api/v1/coupons/eligible/")
+                .then(function (data) {
+                    var rows = (data && data.results) || [];
+                    if (!rows.length) {
+                        $list.empty();
+                        return;
+                    }
+                    $list.html(rows.map(function (c) {
+                        var discTxt = c.discount_type === "PERCENT" ? (c.discount_value + "% OFF") : (formatINR(c.discount_value) + " OFF");
+                        var expTxt = (c.valid_until || "").slice(0, 10);
+                        var btnHtml = c.eligible
+                            ? '<button type="button" class="admin_action_btn" data-pick-coupon="' + esc(c.code) + '">Apply</button>'
+                            : '<span class="text-muted" style="font-size:11px;">Not eligible</span>';
+                        return '' +
+                            '<div class="bb_coupon_chip ' + (c.eligible ? '' : 'is-ineligible') + '">' +
+                            '  <div>' +
+                            '    <strong>' + esc(c.code) + '</strong> &middot; ' + esc(discTxt) + ' <small class="text-muted">(Min ' + formatINR(c.min_order_amount) + ' &middot; Exp ' + esc(expTxt) + ')</small>' +
+                            '    <div class="text-muted" style="font-size:11.5px;">' + esc(c.reason) + '</div>' +
+                            '  </div>' +
+                            btnHtml +
+                            '</div>';
+                    }).join(""));
+                })
+                .catch(function () { $list.empty(); });
+        }
+
         function openCheckoutModal() {
             var items = (currentCart && currentCart.items) || [];
             if (!items.length) { return; }
@@ -1819,9 +2117,16 @@
             $("#coPhone").val(currentUser ? (currentUser.phone_no || "") : "");
             $("#bbCheckoutFeedback").removeClass("is-success is-error").text("");
             refreshCheckoutSummary();
+            loadEligibleCoupons();
             $("#coMethod").trigger("change");
             openOverlay("#bbCheckoutOverlay");
         }
+
+        $(document).on("click", "[data-pick-coupon]", function () {
+            var code = $(this).attr("data-pick-coupon");
+            $("#coCouponInput").val(code);
+            $("#coApplyCouponBtn").trigger("click");
+        });
 
         $(document).on("click", "#coApplyCouponBtn", function () {
             var code = $.trim($("#coCouponInput").val()).toUpperCase();
@@ -2129,18 +2434,35 @@
         $(document).on("submit", "#bbRegisterForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbAuthFeedback");
+            var fullName = $.trim($("#regName").val());
+            var email = $.trim($("#regEmail").val());
+            var phone = $.trim($("#regPhone").val());
+            var pw = $("#regPass").val() || "";
+            if (!fullName || !email || !phone || !pw) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please fill in your name, email, phone number, and password.");
+                return;
+            }
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please enter a valid email address.");
+                return;
+            }
+            if (pw.length < 8) {
+                $fb.removeClass("is-success").addClass("is-error").text("Password must be at least 8 characters long.");
+                return;
+            }
             var payload = {
-                full_name: $.trim($("#regName").val()),
-                email: $.trim($("#regEmail").val()),
-                phone_no: $.trim($("#regPhone").val()),
+                full_name: fullName,
+                email: email,
+                phone_no: phone,
                 address: $.trim($("#regAddr").val()) || "Ahmedabad",
-                password: $("#regPass").val()
+                password: pw
             };
             apiRequest("POST", "/api/v1/auth/register/", payload)
                 .then(function (data) {
                     currentUser = data;
                     activeAccountTab = "profile";
                     renderAccountModal();
+                    fetchCustomerNotifications();
                     showToast("Welcome, " + data.full_name + "!");
                 })
                 .catch(function (err) {
@@ -2151,16 +2473,72 @@
         $(document).on("submit", "#bbLoginForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbAuthFeedback");
-            var payload = {
-                email: $.trim($("#loginEmail").val()),
-                password: $("#loginPass").val()
-            };
+            var email = $.trim($("#loginEmail").val());
+            var pw = $("#loginPass").val() || "";
+            if (!email || !pw) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please enter both your email and password.");
+                return;
+            }
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please enter a valid email address.");
+                return;
+            }
+            var payload = { email: email, password: pw };
             apiRequest("POST", "/api/v1/auth/login/", payload)
                 .then(function (data) {
                     currentUser = data;
                     activeAccountTab = "profile";
                     renderAccountModal();
+                    fetchCustomerNotifications();
+                    fetchCart();
                     showToast("Signed in as " + data.full_name + ".");
+                })
+                .catch(function (err) {
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                });
+        });
+
+        $(document).on("submit", "#bbForgotForm", function (e) {
+            e.preventDefault();
+            var $fb = $("#bbAuthFeedback");
+            var email = $.trim($("#forgotEmail").val());
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                $fb.removeClass("is-success").addClass("is-error").text("Please enter a valid registered email address.");
+                return;
+            }
+            apiRequest("POST", "/api/v1/auth/password-reset/request/", { email: email })
+                .then(function (res) {
+                    $fb.removeClass("is-error").addClass("is-success").text(res.detail || "Reset link sent.");
+                })
+                .catch(function (err) {
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                });
+        });
+
+        $(document).on("submit", "#bbResetConfirmForm", function (e) {
+            e.preventDefault();
+            var $fb = $("#bbAuthFeedback");
+            var token = $.trim($("#resetTokenInput").val());
+            var np = $("#resetNewPw").val() || "";
+            var cp = $("#resetConfirmPw").val() || "";
+            if (np.length < 8) {
+                $fb.removeClass("is-success").addClass("is-error").text("New password must be at least 8 characters.");
+                return;
+            }
+            if (np !== cp) {
+                $fb.removeClass("is-success").addClass("is-error").text("New passwords do not match.");
+                return;
+            }
+            apiRequest("POST", "/api/v1/auth/password-reset/confirm/", {
+                token: token,
+                new_password: np,
+                confirm_password: cp
+            })
+                .then(function (res) {
+                    pendingResetToken = "";
+                    activeAccountTab = "login";
+                    renderAccountModal();
+                    $("#bbAuthFeedback").removeClass("is-error").addClass("is-success").text(res.detail || "Password reset.");
                 })
                 .catch(function (err) {
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
@@ -2406,6 +2784,9 @@
                     if ($("#bbAccountOverlay").hasClass("is-open")) {
                         renderAccountModal();
                     }
+                    if ($("#bbActivityOverlay").hasClass("is-open")) {
+                        renderActivityDrawer();
+                    }
                 })
                 .catch(function (err) { showToast(err.message); });
         });
@@ -2422,6 +2803,9 @@
                     renderSavedBookings();
                     if ($("#bbAccountOverlay").hasClass("is-open")) {
                         renderAccountModal();
+                    }
+                    if ($("#bbActivityOverlay").hasClass("is-open")) {
+                        renderActivityDrawer();
                     }
                 })
                 .catch(function (err) { showToast(err.message); });
@@ -2505,7 +2889,7 @@
             var id = $(this).attr("data-read-notif");
             apiRequest("POST", "/api/v1/notifications/" + id + "/read/")
                 .then(function () { return fetchCustomerNotifications(); })
-                .then(function () { renderAccountModal(); })
+                .then(function () { renderNotificationsDrawer(); })
                 .catch(function () {});
         });
 
@@ -2513,7 +2897,7 @@
             apiRequest("POST", "/api/v1/notifications/read-all/")
                 .then(function () { return fetchCustomerNotifications(); })
                 .then(function () {
-                    renderAccountModal();
+                    renderNotificationsDrawer();
                     showToast("All notifications marked as read.");
                 })
                 .catch(function (err) { showToast(err.message); });
@@ -2879,16 +3263,163 @@
                 });
         });
 
-        $(document).on("change", "[data-order-select]", function () {
-            var id = $(this).attr("data-order-select");
-            var nextStatus = $(this).val();
+        $(document).on("click", "[data-order-action]", function () {
+            var $btn = $(this);
+            var id = $btn.attr("data-order-action");
+            var nextStatus = $btn.attr("data-next-status");
+            if (nextStatus === "CANCELLED" && !window.confirm("Are you sure you want to cancel this order?")) {
+                return;
+            }
+            $btn.closest(".admin_fast_actions").find("button").prop("disabled", true);
             apiRequest("PATCH", "/api/v1/admin/orders/" + id + "/", { order_status: nextStatus })
                 .then(function (ord) {
                     loadAdminOrdersPortal();
                     showToast("Order " + ord.order_number + " set to " + ord.order_status + ".");
                 })
-                .catch(function (err) { showToast(err.message); });
+                .catch(function (err) {
+                    loadAdminOrdersPortal();
+                    showToast(err.message);
+                });
         });
+
+        $(document).on("change", "#adminWaitThreshold", function () {
+            loadAdminOrdersPortal();
+        });
+
+        // Admin Notification Bell, Sound Toggle & Lightweight Visibility-Aware Polling
+        var prevAdminUnread = null;
+        var adminSoundEnabled = (function () {
+            try { return window.localStorage.getItem("bb_admin_sound_enabled") === "1"; } catch (e) { return false; }
+        })();
+
+        function syncAdminSoundIcon() {
+            var $btn = $("#adminSoundToggle");
+            if (!$btn.length) { return; }
+            $btn.toggleClass("is-active", adminSoundEnabled);
+            $btn.find("i").toggleClass("fa-volume-up", adminSoundEnabled).toggleClass("fa-volume-off", !adminSoundEnabled);
+        }
+
+        function playAdminNotificationChime() {
+            if (!adminSoundEnabled) { return; }
+            try {
+                var AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) { return; }
+                var ctx = new AudioCtx();
+                if (ctx.state === "suspended") {
+                    ctx.resume().catch(function () {});
+                }
+                var osc = ctx.createOscillator();
+                var gain = ctx.createGain();
+                osc.type = "sine";
+                osc.frequency.setValueAtTime(880, ctx.currentTime);
+                gain.gain.setValueAtTime(0.08, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.3);
+            } catch (e) {}
+        }
+
+        function loadAdminNotifications() {
+            if (!$("#adminNotifBellBtn").length) { return; }
+            apiRequest("GET", "/api/v1/admin/notifications/")
+                .then(function (data) {
+                    var unread = Number((data && data.unread_count) || 0);
+                    var items = (data && data.results) || [];
+                    $("#adminNotifBadge").text(unread).attr("data-count", unread);
+                    if (prevAdminUnread !== null && unread > prevAdminUnread) {
+                        playAdminNotificationChime();
+                    }
+                    prevAdminUnread = unread;
+
+                    var $list = $("#adminNotifList");
+                    if (!$list.length) { return; }
+                    $list.html(
+                        items.length ? items.map(function (n) {
+                            var dateTxt = n.created_at ? n.created_at.slice(0, 16).replace("T", " ") : "";
+                            var dest = "/portal/orders/";
+                            if (n.notification_type === "PAYMENT") { dest = "/portal/payments/"; }
+                            else if (n.notification_type === "RESERVATION") { dest = "/portal/reservations/"; }
+                            else if (n.notification_type === "EVENT_BOOKING") { dest = "/portal/events/"; }
+                            return '' +
+                                '<div class="bb_notif_item ' + (n.is_read ? '' : 'is-unread') + '" data-admin-read-notif="' + esc(n.id) + '">' +
+                                '  <div class="d-flex justify-content-between align-items-center mb-1">' +
+                                '    <strong>' + (n.is_read ? '' : '<span class="bb_notif_dot" aria-hidden="true"></span>') + esc(n.title) + '</strong>' +
+                                '    <small class="text-muted">' + esc(dateTxt) + '</small>' +
+                                '  </div>' +
+                                '  <p class="mb-1" style="font-size:12.5px;">' + esc(n.message) + '</p>' +
+                                '  <a href="' + dest + '" class="admin_action_btn" style="text-decoration:none;">Open</a>' +
+                                '</div>';
+                        }).join("") : '<p class="text-muted text-center py-3 mb-0" style="font-size:13px;">No admin alerts yet.</p>'
+                    );
+                })
+                .catch(function () {});
+        }
+
+        syncAdminSoundIcon();
+        if ($("#adminNotifBellBtn").length) {
+            loadAdminNotifications();
+        }
+
+        $(document).on("click", "#adminNotifBellBtn", function (e) {
+            e.stopPropagation();
+            var $pop = $("#adminNotifPopover");
+            var isHidden = $pop.prop("hidden");
+            $pop.prop("hidden", !isHidden);
+            if (isHidden) {
+                loadAdminNotifications();
+                if (Number($("#adminNotifBadge").attr("data-count") || 0) > 0) {
+                    prevAdminUnread = 0;
+                    $("#adminNotifBadge").text(0).attr("data-count", 0);
+                    apiRequest("POST", "/api/v1/admin/notifications/read-all/")
+                        .then(function () { loadAdminNotifications(); })
+                        .catch(function () {});
+                }
+            }
+        });
+
+        $(document).on("click", "#adminSoundToggle", function () {
+            adminSoundEnabled = !adminSoundEnabled;
+            try { window.localStorage.setItem("bb_admin_sound_enabled", adminSoundEnabled ? "1" : "0"); } catch (e) {}
+            syncAdminSoundIcon();
+            if (adminSoundEnabled) {
+                playAdminNotificationChime();
+                showToast("Admin notification sound enabled.");
+            } else {
+                showToast("Admin notification sound muted.");
+            }
+        });
+
+        $(document).on("click", "[data-admin-read-notif]", function () {
+            var id = $(this).attr("data-admin-read-notif");
+            apiRequest("POST", "/api/v1/admin/notifications/" + id + "/read/")
+                .then(function () { loadAdminNotifications(); })
+                .catch(function () {});
+        });
+
+        $(document).on("click", "#adminMarkAllReadBtn", function () {
+            apiRequest("POST", "/api/v1/admin/notifications/read-all/")
+                .then(function () {
+                    loadAdminNotifications();
+                    showToast("All admin alerts marked as read.");
+                })
+                .catch(function () {});
+        });
+
+        // Lightweight visibility-aware polling (pauses when tab is hidden)
+        window.setInterval(function () {
+            if (document.hidden) { return; }
+            if (currentUser && !$("#adminDashboard").length) {
+                fetchCustomerNotifications();
+            }
+            if ($("#adminNotifBellBtn").length) {
+                loadAdminNotifications();
+            }
+            if ($("#adminOrdersTbody").length) {
+                loadAdminOrdersPortal();
+            }
+        }, 25000);
 
         $(document).on("click", "[data-confirm-payment-id]", function () {
             var id = $(this).attr("data-confirm-payment-id");

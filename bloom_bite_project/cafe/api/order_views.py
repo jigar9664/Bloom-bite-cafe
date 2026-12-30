@@ -167,6 +167,13 @@ class CustomerOrderListCreateView(APIView):
     permission_classes = [IsCustomer]
     http_method_names = ["get", "post", "options"]
 
+    def get_throttles(self):
+        if self.request.method == "POST":
+            from .throttles import CheckoutRateThrottle
+
+            return [CheckoutRateThrottle()]
+        return super().get_throttles()
+
     def get(self, request):
         orders = (
             Order.objects.filter(customer=request.user.customer_profile)

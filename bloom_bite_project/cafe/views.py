@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -32,7 +33,7 @@ def about(request):
 
 
 def book(request):
-    return render(request, "cafe/book.html")
+    return render(request, "cafe/book.html", {"google_maps_api_key": settings.GOOGLE_MAPS_API_KEY})
 
 
 def faq(request):

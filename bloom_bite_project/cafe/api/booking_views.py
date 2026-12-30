@@ -139,6 +139,11 @@ class PublicBookingAvailabilityView(APIView):
     permission_classes = [AllowAny]
     http_method_names = ["get", "options"]
 
+    def get_throttles(self):
+        from .throttles import AvailabilityRateThrottle
+
+        return [AvailabilityRateThrottle()]
+
     def get(self, request):
         date_str = (request.query_params.get("date") or "").strip()
         time_str = (request.query_params.get("start_time") or "").strip()

@@ -134,6 +134,11 @@ class CustomerCouponPreviewView(APIView):
     permission_classes = [IsCustomer]
     http_method_names = ["post", "options"]
 
+    def get_throttles(self):
+        from .throttles import CouponApplyRateThrottle
+
+        return [CouponApplyRateThrottle()]
+
     def post(self, request):
         serializer = CouponPreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

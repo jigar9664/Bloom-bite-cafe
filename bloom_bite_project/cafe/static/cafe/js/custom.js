@@ -1989,7 +1989,10 @@
                     var rzp = new window.Razorpay(rzpOptions);
                     rzp.on("payment.failed", function (resp) {
                         paymentHandled = true;
-                        var reason = (resp && resp.error && resp.error.description) || "Payment failed";
+                        var errObj = (resp && resp.error) || {};
+                        var desc = errObj.description || "Payment failed";
+                        var meta = [errObj.code, errObj.reason].filter(Boolean).join(" / ");
+                        var reason = meta ? (desc + " (" + meta + ")") : desc;
                         apiRequest("POST", "/api/v1/payments/razorpay/failure/", {
                             order_id: orderId,
                             razorpay_order_id: initData.razorpay_order_id,
@@ -2938,6 +2941,8 @@
                     1000: { items: 2 }
                 }
             });
+            $(".client_owl-carousel .owl-prev").attr("aria-label", "Previous review");
+            $(".client_owl-carousel .owl-next").attr("aria-label", "Next review");
         }
         // Phase 13B: Scroll reveal & subtle GPU hero parallax (pauses when off-screen, respects reduced motion)
         initMotionAndPerf();

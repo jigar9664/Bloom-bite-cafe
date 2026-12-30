@@ -2999,3 +2999,93 @@ class Phase13BUIMotionAndPerfTests(TestCase):
         self.assertIn("prefers-reduced-motion: reduce", css_text)
         self.assertIn(".bb_reveal", css_text)
         self.assertIn("bbBarGrow", css_text)
+
+
+class Phase14SecurityAndPerfRemediationTests(TransactionTestCase):
+    """Phase 14 regression tests: throttling, Maps key removal, logging, and coupon report N+1 fix."""
+
+    def setUp(self):
+        cache.clear()
+        call_command("seed_cafe_data")
+        UserModel = get_user_model()
+        self.admin_user = UserModel.objects.create_user(
+            username="p14_adm@example.com",
+            email="p14_adm@example.com",
+            password="Password123!",
+            is_staff=True,
+        )
+        Admin.objects.create(
+            user=self.admin_user,
+            employee_code="EMP-P14-1",
+            role_title="Manager",
+            phone_no="9899999991",
+            is_active=True,
+        )
+        self.adm_client = APIClient()
+        self.adm_client.force_authenticate(user=self.admin_user)
+
+    def test_no_hardcoded_maps_key_and_fallback_renders(self):
+        book_tpl = (settings.BASE_DIR / "cafe" / "templates" / "cafe" / "book.html").read_text(encoding="utf-8")
+        self.assertNotIn("AIzaSy", book_tpl)
+        with override_settings(GOOGLE_MAPS_API_KEY=""):
+            resp = self.client.get(reverse("cafe:book"))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "Get Directions")
+            self.assertNotIn("maps.googleapis.com/maps/api/js", resp.content.decode("utf-8"))
+
+    def test_logging_and_security_headers_configured(self):
+        self.assertIn("django.security", settings.LOGGING["loggers"])
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
+        self.assertTrue(settings.SECURE_CONTENT_TYPE_NOSNIFF)
+        self.assertEqual(settings.X_FRAME_OPTIONS, "DENY")
+
+    def test_endpoint_throttling_enforced(self):
+        from unittest.mock import patch
+        from cafe.api.throttles import AvailabilityRateThrottle
+
+        with patch.object(AvailabilityRateThrottle, "get_rate", return_value="2/min"):
+            tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
+            url = reverse("api_v1:booking_availability") + f"?date={tomorrow}&start_time=12:00"
+            c = APIClient()
+            self.assertEqual(c.get(url).status_code, 200)
+            self.assertEqual(c.get(url).status_code, 200)
+            r3 = c.get(url)
+            self.assertEqual(r3.status_code, 429)
+
+    def test_coupon_report_avoids_n_plus_one_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        url = reverse("api_v1:admin_reports") + "?period=monthly&report_type=coupons"
+        Coupon.objects.create(
+            code="P14ONE",
+            description="Single",
+            discount_type=Coupon.DiscountType.FIXED,
+            discount_value=Decimal("10.00"),
+            min_order_amount=Decimal("0.00"),
+            scope=Coupon.Scope.ALL,
+            valid_from=timezone.now() - timedelta(days=1),
+            valid_until=timezone.now() + timedelta(days=5),
+            is_active=True,
+        )
+        with CaptureQueriesContext(connection) as ctx_one:
+            r1 = self.adm_client.get(url)
+            self.assertEqual(r1.status_code, 200)
+
+        for i in range(6):
+            Coupon.objects.create(
+                code=f"P14BULK{i}",
+                description=f"Bulk {i}",
+                discount_type=Coupon.DiscountType.FIXED,
+                discount_value=Decimal("10.00"),
+                min_order_amount=Decimal("0.00"),
+                scope=Coupon.Scope.ALL,
+                valid_from=timezone.now() - timedelta(days=1),
+                valid_until=timezone.now() + timedelta(days=5),
+                is_active=True,
+            )
+        with CaptureQueriesContext(connection) as ctx_many:
+            r2 = self.adm_client.get(url)
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r2.json()["report_section"]["count"], 7)
+        self.assertEqual(len(ctx_one), len(ctx_many))

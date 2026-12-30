@@ -13,6 +13,7 @@ from .auth_views import (
     PasswordChangeView,
     PasswordResetConfirmView,
     PasswordResetRequestView,
+    PasswordResetResendView,
     SessionStatusView,
 )
 from .menu_views import (
@@ -103,6 +104,7 @@ urlpatterns = [
     path("auth/session/", SessionStatusView.as_view(), name="auth_session"),
     path("auth/password-change/", PasswordChangeView.as_view(), name="auth_password_change"),
     path("auth/password-reset/request/", PasswordResetRequestView.as_view(), name="auth_password_reset_request"),
+    path("auth/password-reset/resend/", PasswordResetResendView.as_view(), name="auth_password_reset_resend"),
     path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view(), name="auth_password_reset_confirm"),
     # Public Read-Only Menu
     path("menu/categories/", PublicMenuCategoryListView.as_view(), name="menu_categories"),

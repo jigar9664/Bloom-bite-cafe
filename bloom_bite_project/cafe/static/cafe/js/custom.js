@@ -492,6 +492,7 @@
     var activeAccountTab = "login";
     var pendingResetToken = "";
     var pendingRegDraft = null;
+    var pendingResetEmail = "";
     var otpExpireLeft = 0;
     var otpResendLeft = 0;
     var otpCountdownTimer = null;
@@ -509,8 +510,8 @@
         var expText = otpExpireLeft > 0
             ? ("Expires in " + mins + ":" + (secs < 10 ? "0" : "") + secs)
             : "Code expired";
-        $("#bbOtpExpireLabel").text(expText);
-        var $resendBtn = $("#bbOtpResendBtn");
+        $("#bbOtpExpireLabel, #bbResetOtpExpireLabel").text(expText);
+        var $resendBtn = $("#bbOtpResendBtn, #bbResetOtpResendBtn");
         if ($resendBtn.length) {
             if (otpResendLeft > 0) {
                 $resendBtn.prop("disabled", true).text("Resend in " + otpResendLeft + "s");
@@ -593,20 +594,31 @@
         } else if (!currentUser && activeAccountTab === "forgot") {
             content = '' +
                 '<form id="bbForgotForm" novalidate>' +
-                '  <p class="text-muted" style="font-size:13.5px;">Enter your registered customer email. If SMTP email delivery is configured on the server, we will send a single-use 15-minute reset link.</p>' +
-                '  <div class="form-group"><label for="forgotEmail">Registered Email</label><input id="forgotEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com"></div>' +
-                '  <button type="submit" class="bb_btn_primary w-100">Send Reset Link</button>' +
+                '  <p style="font-size:13.5px;color:#3d352e;">Enter your registered customer email to receive a 6-digit password reset code.</p>' +
+                '  <div class="form-group"><label for="forgotEmail">Registered Email</label><input id="forgotEmail" type="email" class="form-control" required autocomplete="email" placeholder="you@example.com" value="' + esc(pendingResetEmail) + '"></div>' +
+                '  <button type="submit" class="bb_btn_primary w-100" id="bbForgotSubmitBtn">Send Reset Code</button>' +
                 '  <div class="text-center mt-2" style="font-size:13px;"><button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (!currentUser && activeAccountTab === "reset_confirm") {
+            var resetBoxesHtml = [0, 1, 2, 3, 4, 5].map(function (idx) {
+                return '<input type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" class="bb_otp_digit bb_reset_otp_digit" data-otp-idx="' + idx + '" aria-label="Reset code digit ' + (idx + 1) + '"' + (idx === 0 ? ' autocomplete="one-time-code"' : '') + '>';
+            }).join("");
             content = '' +
                 '<form id="bbResetConfirmForm" novalidate>' +
-                '  <p class="text-muted" style="font-size:13.5px;">Set a new password for your customer account.</p>' +
-                '  <input type="hidden" id="resetTokenInput" value="' + esc(pendingResetToken) + '">' +
+                '  <p class="mb-2" style="font-size:13.5px;color:#3d352e;">Enter the 6-digit code sent to <strong>' + esc(pendingResetEmail || "your email") + '</strong> and choose a new password.</p>' +
+                '  <div class="bb_otp_grid">' + resetBoxesHtml + '</div>' +
+                '  <div class="bb_otp_meta">' +
+                '    <span id="bbResetOtpExpireLabel">Expires in 5:00</span>' +
+                '    <div class="d-flex" style="gap:8px;">' +
+                '      <button type="button" class="admin_action_btn" id="bbResetOtpResendBtn" disabled>Resend in 60s</button>' +
+                '      <button type="button" class="admin_action_btn" data-acc-tab="forgot">Change Email</button>' +
+                '    </div>' +
+                '  </div>' +
                 '  <div class="form-group"><label for="resetNewPw">New Password</label>' + pwdInputHtml("resetNewPw", "At least 8 characters", "new-password", true) + '</div>' +
                 '  <div class="form-group"><label for="resetConfirmPw">Confirm New Password</label>' + pwdInputHtml("resetConfirmPw", "Repeat new password", "new-password", true) + '</div>' +
-                '  <button type="submit" class="bb_btn_primary w-100">Reset Password</button>' +
+                '  <button type="submit" class="bb_btn_primary w-100" id="bbResetConfirmBtn">Reset Password</button>' +
+                '  <div class="text-center mt-2" style="font-size:13px;"><button type="button" class="btn btn-link p-0" style="color:#ffbe33;" data-acc-tab="login">Back to Login</button></div>' +
                 '  <div id="bbAuthFeedback" class="booking_feedback" role="status" aria-live="polite"></div>' +
                 '</form>';
         } else if (currentUser) {
@@ -2649,26 +2661,53 @@
         $(document).on("submit", "#bbForgotForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbAuthFeedback");
-            var email = $.trim($("#forgotEmail").val());
+            var $btn = $("#bbForgotSubmitBtn");
+            var email = $.trim($("#forgotEmail").val()).toLowerCase();
             if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-                $fb.removeClass("is-success").addClass("is-error").text("Please enter a valid registered email address.");
+                $fb.removeClass("is-success").addClass("is-error").text("Enter a valid registered email address.");
                 return;
             }
+            $btn.prop("disabled", true).text("Sending code...");
             apiRequest("POST", "/api/v1/auth/password-reset/request/", { email: email })
                 .then(function (res) {
-                    $fb.removeClass("is-error").addClass("is-success").text(res.detail || "Reset link sent.");
+                    pendingResetEmail = email;
+                    activeAccountTab = "reset_confirm";
+                    renderAccountModal();
+                    startOtpCountdown(res.expires_in_seconds || 300, res.cooldown_seconds || 60);
+                    $(".bb_reset_otp_digit").first().focus();
+                })
+                .catch(function (err) {
+                    $btn.prop("disabled", false).text("Send Reset Code");
+                    $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                });
+        });
+
+        $(document).on("click", "#bbResetOtpResendBtn", function () {
+            var $btn = $(this);
+            var $fb = $("#bbAuthFeedback");
+            $btn.prop("disabled", true).text("Sending...");
+            apiRequest("POST", "/api/v1/auth/password-reset/resend/", {})
+                .then(function (res) {
+                    $fb.removeClass("is-error").addClass("is-success").text(res.detail || "New reset code sent.");
+                    startOtpCountdown(res.expires_in_seconds || 300, res.cooldown_seconds || 60);
                 })
                 .catch(function (err) {
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
+                    updateOtpTimerLabels();
                 });
         });
 
         $(document).on("submit", "#bbResetConfirmForm", function (e) {
             e.preventDefault();
             var $fb = $("#bbAuthFeedback");
-            var token = $.trim($("#resetTokenInput").val());
+            var $btn = $("#bbResetConfirmBtn");
+            var code = $(".bb_reset_otp_digit").map(function () { return $(this).val(); }).get().join("");
             var np = $("#resetNewPw").val() || "";
             var cp = $("#resetConfirmPw").val() || "";
+            if (!/^\d{6}$/.test(code)) {
+                $fb.removeClass("is-success").addClass("is-error").text("Enter all 6 digits.");
+                return;
+            }
             if (np.length < 8) {
                 $fb.removeClass("is-success").addClass("is-error").text("New password must be at least 8 characters.");
                 return;
@@ -2677,18 +2716,21 @@
                 $fb.removeClass("is-success").addClass("is-error").text("New passwords do not match.");
                 return;
             }
+            $btn.prop("disabled", true).text("Resetting...");
             apiRequest("POST", "/api/v1/auth/password-reset/confirm/", {
-                token: token,
+                otp: code,
                 new_password: np,
                 confirm_password: cp
             })
                 .then(function (res) {
-                    pendingResetToken = "";
+                    stopOtpTimer();
+                    pendingResetEmail = "";
                     activeAccountTab = "login";
                     renderAccountModal();
-                    $("#bbAuthFeedback").removeClass("is-error").addClass("is-success").text(res.detail || "Password reset.");
+                    $("#bbAuthFeedback").removeClass("is-error").addClass("is-success").text(res.detail || "Password reset. Please log in.");
                 })
                 .catch(function (err) {
+                    $btn.prop("disabled", false).text("Reset Password");
                     $fb.removeClass("is-success").addClass("is-error").text(err.message);
                 });
         });

@@ -1024,7 +1024,7 @@ class CouponRedemption(models.Model):
 
 
 class PasswordResetToken(models.Model):
-    """Single-use, expiring SHA-256 hashed password reset token."""
+    """Single-use, expiring, session-bound keyed-HMAC password reset OTP token."""
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1032,7 +1032,11 @@ class PasswordResetToken(models.Model):
         related_name="password_reset_tokens",
     )
     token_hash = models.CharField(max_length=64, unique=True)
+    session_token_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    purpose = models.CharField(max_length=24, default="PASSWORD_RESET", db_index=True)
     expires_at = models.DateTimeField(db_index=True)
+    resend_available_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
     used_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

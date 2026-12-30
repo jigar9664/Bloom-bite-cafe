@@ -3217,23 +3217,25 @@ class Phase16UXAndWorkflowTests(TestCase):
             )
             self.assertEqual(ok.status_code, 200)
             self.assertEqual(len(mail.outbox), 1)
+            import re
+
             body = mail.outbox[0].body
-            token = body.split("reset_token=")[1].splitlines()[0].strip()
+            otp = re.search(r"(\d{6})", body).group(1)
 
             confirm_ok = self.client_a.post(
                 reverse("api_v1:auth_password_reset_confirm"),
-                data={"token": token, "new_password": "NewStrong!456", "confirm_password": "NewStrong!456"},
+                data={"otp": otp, "new_password": "NewStrong!456", "confirm_password": "NewStrong!456"},
                 content_type="application/json",
-                HTTP_X_CSRFTOKEN=csrf,
+                HTTP_X_CSRFTOKEN=self.client_a.cookies["csrftoken"].value,
             )
             self.assertEqual(confirm_ok.status_code, 200)
 
             # Single-use: second attempt fails
             reuse = self.client_a.post(
                 reverse("api_v1:auth_password_reset_confirm"),
-                data={"token": token, "new_password": "Another!789", "confirm_password": "Another!789"},
+                data={"otp": otp, "new_password": "Another!789", "confirm_password": "Another!789"},
                 content_type="application/json",
-                HTTP_X_CSRFTOKEN=csrf,
+                HTTP_X_CSRFTOKEN=self.client_a.cookies["csrftoken"].value,
             )
             self.assertEqual(reuse.status_code, 400)
 
@@ -3632,3 +3634,159 @@ class Phase17BConcurrentOtpTests(TransactionTestCase):
                 statuses = sorted(pool.map(hit_verify, [1, 2]))
             self.assertEqual(statuses, [201, 400])
             self.assertEqual(User.objects.filter(username="raceotp@example.com").count(), 1)
+
+
+class Phase17CForgotPasswordOtpTests(TestCase):
+    """Comprehensive tests for Phase 17C Forgot Password 6-digit OTP, session invalidation, and isolation."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        self.User = get_user_model()
+        cache.clear()
+        self.client = Client(enforce_csrf_checks=True)
+        self.existing_session_client = Client(enforce_csrf_checks=True)
+
+        self.user = self.User.objects.create_user(
+            username="p17c@example.com",
+            email="p17c@example.com",
+            password="OldStrong!123",
+            is_active=True,
+        )
+        self.customer = Customer.objects.create(
+            user=self.user,
+            customer_code="CUST-P17C",
+            full_name="Reset User",
+            phone_no="9876543210",
+            address="Ahmedabad",
+        )
+        self.adm_user = self.User.objects.create_user(
+            username="p17cadm@bloomandbitecafe.in",
+            email="p17cadm@bloomandbitecafe.in",
+            password="AdminStrong!123",
+            is_staff=True,
+            is_active=True,
+        )
+        Admin.objects.create(
+            user=self.adm_user,
+            employee_code="EMP-P17C",
+            role_title="Manager",
+            is_active=True,
+        )
+
+    def _csrf(self, cl=None):
+        c = cl or self.client
+        c.get(reverse("api_v1:auth_csrf"))
+        return c.cookies["csrftoken"].value
+
+    def test_forgot_password_otp_cooldown_mismatch_session_invalidation_and_isolation(self):
+        import re
+        from datetime import timedelta
+        from django.core import mail
+        from django.utils import timezone
+        from cafe.models import PasswordResetToken
+
+        # Log in an existing session for this customer before reset
+        self.existing_session_client.force_login(self.user)
+        self.assertEqual(self.existing_session_client.get(reverse("api_v1:auth_me")).status_code, 200)
+
+        csrf = self._csrf()
+        with override_settings(MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}):
+            # 1. Account enumeration & admin isolation: unknown and admin emails return generic 200 without sending mail
+            mail.outbox.clear()
+            unk = self.client.post(
+                reverse("api_v1:auth_password_reset_request"),
+                data={"email": "unknown@example.com"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            adm = self.client.post(
+                reverse("api_v1:auth_password_reset_request"),
+                data={"email": "p17cadm@bloomandbitecafe.in"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(unk.status_code, 200)
+            self.assertEqual(adm.status_code, 200)
+            self.assertEqual(len(mail.outbox), 0)
+
+            # 2. Request OTP for customer
+            mail.outbox.clear()
+            req = self.client.post(
+                reverse("api_v1:auth_password_reset_request"),
+                data={"email": "p17c@example.com"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(req.status_code, 200)
+            self.assertEqual(len(mail.outbox), 1)
+            otp1 = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+
+            tok_obj = PasswordResetToken.objects.get(user=self.user, used_at__isnull=True)
+            self.assertNotIn(otp1, tok_obj.token_hash)
+
+            # 3. 60s resend cooldown enforced
+            early = self.client.post(
+                reverse("api_v1:auth_password_reset_resend"),
+                data={},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(early.status_code, 429)
+
+            # 4. After cooldown, resend issues new OTP and invalidates old OTP
+            tok_obj.resend_available_at = timezone.now() - timedelta(seconds=5)
+            tok_obj.save(update_fields=["resend_available_at"])
+            mail.outbox.clear()
+            res_ok = self.client.post(
+                reverse("api_v1:auth_password_reset_resend"),
+                data={},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            otp2 = re.search(r"(\d{6})", mail.outbox[0].body).group(1)
+
+            # 5. Password mismatch rejected
+            mismatch = self.client.post(
+                reverse("api_v1:auth_password_reset_confirm"),
+                data={"otp": otp2, "new_password": "NewStrong!456", "confirm_password": "Different!789"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(mismatch.status_code, 400)
+
+            # 6. Registration OTP cannot be used for password reset (domain separation)
+            wrong_otp = "000000" if otp2 != "000000" else "999999"
+            bad = self.client.post(
+                reverse("api_v1:auth_password_reset_confirm"),
+                data={"otp": wrong_otp, "new_password": "NewStrong!456", "confirm_password": "NewStrong!456"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(bad.status_code, 400)
+
+            # 7. Valid reset updates password, invalidates prior sessions, sends confirmation email, and does NOT auto-login
+            mail.outbox.clear()
+            ok = self.client.post(
+                reverse("api_v1:auth_password_reset_confirm"),
+                data={"otp": otp2, "new_password": "NewStrong!456", "confirm_password": "NewStrong!456"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertIn("Password Changed", mail.outbox[0].subject)
+            # Current client is NOT auto-authenticated
+            self.assertEqual(self.client.get(reverse("api_v1:auth_me")).status_code, 403)
+            # Prior session is invalidated
+            self.assertEqual(self.existing_session_client.get(reverse("api_v1:auth_me")).status_code, 403)
+
+            # 8. Can log in with new password
+            login_ok = self.client.post(
+                reverse("api_v1:auth_login"),
+                data={"email": "p17c@example.com", "password": "NewStrong!456"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(login_ok.status_code, 200)

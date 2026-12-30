@@ -685,7 +685,10 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
-    token = serializers.CharField(max_length=128)
+    otp = serializers.RegexField(
+        regex=r"^\d{6}$",
+        error_messages={"invalid": "Enter the 6-digit password reset code."},
+    )
     new_password = serializers.CharField(write_only=True, min_length=8, max_length=128)
     confirm_password = serializers.CharField(write_only=True, min_length=8, max_length=128)
 

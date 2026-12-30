@@ -58,6 +58,12 @@ from .feedback_notification_views import (
     CustomerNotificationReadView,
     PublicFeedbackListView,
 )
+from .report_views import (
+    AdminCustomerListView,
+    AdminDashboardStatsView,
+    AdminReportExportCSVView,
+    AdminReportsView,
+)
 from .views import HealthCheckView
 
 app_name = "api_v1"
@@ -117,4 +123,9 @@ urlpatterns = [
     path("notifications/", CustomerNotificationListView.as_view(), name="notifications"),
     path("notifications/<int:pk>/read/", CustomerNotificationReadView.as_view(), name="notification_read"),
     path("notifications/read-all/", CustomerNotificationReadAllView.as_view(), name="notifications_read_all"),
+    # Admin Dashboard, Customers & Reports
+    path("admin/dashboard/", AdminDashboardStatsView.as_view(), name="admin_dashboard"),
+    path("admin/customers/", AdminCustomerListView.as_view(), name="admin_customers"),
+    path("admin/reports/", AdminReportsView.as_view(), name="admin_reports"),
+    path("admin/reports/export/", AdminReportExportCSVView.as_view(), name="admin_report_export"),
 ]

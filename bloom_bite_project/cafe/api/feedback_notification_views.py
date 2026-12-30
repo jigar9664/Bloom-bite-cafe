@@ -110,7 +110,7 @@ class CustomerFeedbackListCreateView(APIView):
                     order=order,
                     rating=data["rating"],
                     review=data["review"],
-                    is_published=True,
+                    is_published=False,
                 )
         except IntegrityError as exc:
             raise ConflictError(

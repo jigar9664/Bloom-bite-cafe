@@ -2516,6 +2516,65 @@ class Phase11AMarkupAndCouponTests(TransactionTestCase):
 
         self.assertEqual(sorted(results), [201, 400])
 
+    def test_zero_value_order_and_razorpay_bypass(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        Coupon.objects.create(
+            code="FREE100",
+            discount_type=Coupon.DiscountType.PERCENT,
+            discount_value=Decimal("100.00"),
+            scope=Coupon.Scope.ALL,
+            valid_from=now - timedelta(hours=1),
+            valid_until=now + timedelta(days=1),
+            per_customer_limit=1,
+            is_active=True,
+        )
+        csrf_a = self._csrf(self.client_a)
+        csrf_adm = self._csrf(self.adm_client)
+        self.client_a.post(
+            reverse("api_v1:cart_item_add"),
+            data={"menu_item_id": self.item_espresso.id, "quantity": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        resp = self.client_a.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "COUNTER_PICKUP", "payment_method": "UPI", "coupon_code": "FREE100"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_a,
+        )
+        self.assertEqual(resp.status_code, 201)
+        ord_data = resp.json()
+        self.assertEqual(ord_data["total_amount"], "0.00")
+        self.assertEqual(ord_data["payments"], [])
+        self.assertEqual(Payment.objects.filter(order_id=ord_data["id"]).count(), 0)
+
+        # Razorpay cannot be initiated for a zero-value order
+        self.assertEqual(
+            self.client_a.post(
+                reverse("api_v1:razorpay_initiate"),
+                data={"order_id": ord_data["id"]},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_a,
+            ).status_code,
+            400,
+        )
+
+        # Admin can fulfill and complete zero-value order; collected revenue stays 0.00
+        self.assertEqual(
+            self.adm_client.patch(
+                reverse("api_v1:admin_order_detail", args=[ord_data["id"]]),
+                data={"order_status": "COMPLETED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            ).status_code,
+            200,
+        )
+        dash = self.adm_client.get(reverse("api_v1:admin_dashboard")).json()
+        self.assertEqual(dash["total_revenue"], "0.00")
+
 
 class CloudinaryImageManagementTests(TransactionTestCase):
     """Cloudinary upload, validation, replacement, failure safety, fallback, and authorization tests."""
@@ -2583,6 +2642,26 @@ class CloudinaryImageManagementTests(TransactionTestCase):
         oversized = SimpleUploadedFile("huge.png", b"0" * (5 * 1024 * 1024 + 1), content_type="image/png")
         self.assertEqual(
             self.adm_client.post(url, data={"image": oversized}, HTTP_X_CSRFTOKEN=csrf_adm).status_code,
+            400,
+        )
+
+        # 2b. Dimensions > 4096x4096 and > 16 megapixels rejected (400)
+        import io
+        from PIL import Image as PILImage
+
+        wide_buf = io.BytesIO()
+        PILImage.new("RGB", (4097, 10)).save(wide_buf, format="PNG")
+        wide_file = SimpleUploadedFile("wide.png", wide_buf.getvalue(), content_type="image/png")
+        self.assertEqual(
+            self.adm_client.post(url, data={"image": wide_file}, HTTP_X_CSRFTOKEN=csrf_adm).status_code,
+            400,
+        )
+
+        mp_buf = io.BytesIO()
+        PILImage.new("RGB", (4001, 4001)).save(mp_buf, format="PNG")
+        mp_file = SimpleUploadedFile("16mp_plus.png", mp_buf.getvalue(), content_type="image/png")
+        self.assertEqual(
+            self.adm_client.post(url, data={"image": mp_file}, HTTP_X_CSRFTOKEN=csrf_adm).status_code,
             400,
         )
 

@@ -104,7 +104,14 @@
 
           <div class="col-md-6" id="location">
             <div class="map_container">
-              <div id="googleMap"></div>
+              <div id="googleMap">
+                <div class="d-flex flex-column justify-content-center align-items-center text-center h-100 p-4" style="min-height:260px;background:#1f1b18;color:#fff;border-radius:10px;border:1px solid rgba(212,154,58,0.35);">
+                  <i class="fa fa-map-marker mb-2" style="font-size:28px;color:#d49a3a;" aria-hidden="true"></i>
+                  <h4 style="color:#fff;margin-bottom:6px;">Bloom &amp; Bite Cafe</h4>
+                  <p style="color:#d7cec3;font-size:14px;margin-bottom:14px;">Khokhra, Maninagar, Ahmedabad - 380008<br>Everyday: 8:00 AM - 10:30 PM</p>
+                  <a href="https://maps.google.com/?q=Khokhra+Maninagar+Ahmedabad+380008" target="_blank" rel="noopener noreferrer" class="bb_btn_primary btn-sm">Get Directions</a>
+                </div>
+              </div>
             </div>
             <div class="visit_meta">
               <p><i class="fa fa-map-marker" aria-hidden="true"></i> Khokhra, Maninagar, Ahmedabad - 380008, Gujarat</p>
@@ -174,6 +181,4 @@
     </section>
 {% endblock %}
 
-{% block extra_scripts %}
-  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCh39n5U-4IoWpsVGUHWdqB6puEkhRLdmI&callback=myMap"></script>
-{% endblock %}
+{% block extra_scripts %}{% endblock %}

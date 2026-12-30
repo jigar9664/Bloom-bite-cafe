@@ -582,27 +582,44 @@ def _get_report_rows(report_type, start_d, end_d, start_dt, end_dt, search="", s
         coupons_qs = Coupon.objects.all().order_by("-created_at")
         if s:
             coupons_qs = coupons_qs.filter(Q(code__icontains=s) | Q(description__icontains=s))
-        rows = []
-        for c in coupons_qs:
-            red_qs = CouponRedemption.objects.filter(
-                coupon=c,
-                redeemed_at__gte=start_dt,
-                redeemed_at__lt=end_dt,
+        coupon_list = list(coupons_qs)
+        red_stats = {}
+        if coupon_list:
+            agg_rows = (
+                CouponRedemption.objects.filter(
+                    coupon_id__in=[c.id for c in coupon_list],
+                    redeemed_at__gte=start_dt,
+                    redeemed_at__lt=end_dt,
+                )
+                .values("coupon_id")
+                .annotate(
+                    applied_count=Count("id", filter=Q(status=CouponRedemption.Status.APPLIED)),
+                    released_count=Count("id", filter=Q(status=CouponRedemption.Status.RELEASED)),
+                    disc_sum=Coalesce(
+                        Sum("discount_amount", filter=Q(status=CouponRedemption.Status.APPLIED)),
+                        Value(Decimal("0.00")),
+                    ),
+                    ord_sum=Coalesce(
+                        Sum("order__total_amount", filter=Q(status=CouponRedemption.Status.APPLIED)),
+                        Value(Decimal("0.00")),
+                    ),
+                )
             )
-            applied_qs = red_qs.filter(status=CouponRedemption.Status.APPLIED)
-            released_cnt = red_qs.filter(status=CouponRedemption.Status.RELEASED).count()
-            disc_sum = applied_qs.aggregate(total=Coalesce(Sum("discount_amount"), Value(Decimal("0.00"))))["total"]
-            ord_sum = applied_qs.aggregate(total=Coalesce(Sum("order__total_amount"), Value(Decimal("0.00"))))["total"]
+            red_stats = {row["coupon_id"]: row for row in agg_rows}
+
+        rows = []
+        for c in coupon_list:
+            st = red_stats.get(c.id, {})
             rows.append(
                 {
                     "code": c.code,
                     "title": c.description or c.code,
                     "discount_type": c.discount_type,
                     "discount_value": f"{c.discount_value:.2f}",
-                    "applied_count": applied_qs.count(),
-                    "released_count": released_cnt,
-                    "total_discount_given": f"{disc_sum:.2f}",
-                    "net_orders_total": f"{ord_sum:.2f}",
+                    "applied_count": st.get("applied_count", 0),
+                    "released_count": st.get("released_count", 0),
+                    "total_discount_given": f"{st.get('disc_sum', Decimal('0.00')):.2f}",
+                    "net_orders_total": f"{st.get('ord_sum', Decimal('0.00')):.2f}",
                     "is_active": c.is_active,
                 }
             )

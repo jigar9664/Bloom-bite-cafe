@@ -104,6 +104,11 @@ class RazorpayInitiateView(APIView):
 
     permission_classes = [IsCustomer]
 
+    def get_throttles(self):
+        from .throttles import CheckoutRateThrottle
+
+        return [CheckoutRateThrottle()]
+
     def post(self, request):
         serializer = RazorpayInitiateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

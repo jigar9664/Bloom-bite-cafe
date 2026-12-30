@@ -47,8 +47,12 @@ def _check_rate_limit(scope: str, request, email: str) -> None:
 
 def _record_failure(scope: str, request, email: str) -> None:
     key = _rate_limit_key(scope, request, email)
-    attempts = cache.get(key, 0) + 1
-    cache.set(key, attempts, timeout=_LOGIN_WINDOW_SECONDS)
+    if cache.add(key, 1, timeout=_LOGIN_WINDOW_SECONDS):
+        return
+    try:
+        cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, timeout=_LOGIN_WINDOW_SECONDS)
 
 
 def _clear_failures(scope: str, request, email: str) -> None:
@@ -79,6 +83,11 @@ class CustomerRegisterView(APIView):
 
     permission_classes = [AllowAny]
     http_method_names = ["post", "options"]
+
+    def get_throttles(self):
+        from .throttles import RegisterRateThrottle
+
+        return [RegisterRateThrottle()]
 
     def post(self, request):
         serializer = CustomerRegisterSerializer(data=request.data)

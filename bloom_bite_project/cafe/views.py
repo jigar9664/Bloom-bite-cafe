@@ -3,11 +3,15 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from cafe.api.permissions import IsCafeAdmin
+from cafe.api.permissions import IsCafeAdmin, IsCafeStaff
 
 
 def _is_active_cafe_admin(request):
     return IsCafeAdmin().has_permission(request, None)
+
+
+def _is_active_cafe_staff(request):
+    return IsCafeStaff().has_permission(request, None)
 
 
 def _render_cafe_admin(request, template_name):
@@ -18,6 +22,16 @@ def _render_cafe_admin(request, template_name):
     if not _is_active_cafe_admin(request):
         raise PermissionDenied("Administrator privileges are required.")
     return render(request, template_name)
+
+
+def _render_cafe_staff(request, template_name, context=None):
+    """Require an authenticated active floor staff member or CafeAdmin for /staff/ pages."""
+    if not request.user.is_authenticated:
+        login_url = reverse("cafe:staff_login")
+        return redirect(f"{login_url}?next={request.path}")
+    if not _is_active_cafe_staff(request):
+        raise PermissionDenied("Active cafe floor staff access is required.")
+    return render(request, template_name, context or {})
 
 
 def home(request):
@@ -91,3 +105,24 @@ def admin_markups(request):
 
 def admin_coupons(request):
     return _render_cafe_admin(request, "cafe/admin_coupons.html")
+
+
+def admin_staff(request):
+    return _render_cafe_admin(request, "cafe/admin_staff.html")
+
+
+def staff_login(request):
+    if _is_active_cafe_staff(request):
+        return redirect("cafe:staff_portal")
+    next_url = request.GET.get("next", "/staff/")
+    if not next_url.startswith("/"):
+        next_url = "/staff/"
+    return render(request, "cafe/staff_login.html", {"next_url": next_url})
+
+
+def staff_portal(request):
+    return _render_cafe_staff(
+        request,
+        "cafe/staff_portal.html",
+        {"qr_base_url": getattr(settings, "CAFE_QR_BASE_URL", "")},
+    )

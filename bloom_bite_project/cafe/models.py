@@ -7,6 +7,9 @@ bulk_update(), or raw SQL to bypass model-level business validation.
 
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+import hashlib
+import hmac
+import secrets
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -155,9 +158,24 @@ class MenuItem(models.Model):
 class CafeTable(models.Model):
     """Physical dine-in table inside Bloom & Bite Cafe."""
 
+    class FloorStatus(models.TextChoices):
+        AVAILABLE = "AVAILABLE", "Available"
+        HELD = "HELD", "Held"
+        OCCUPIED = "OCCUPIED", "Occupied"
+        DEPARTURE_REQUESTED = "DEPARTURE_REQUESTED", "Departure Requested"
+        CLEANING = "CLEANING", "Cleaning"
+        RESERVED = "RESERVED", "Reserved"
+
     table_label = models.CharField(max_length=30, unique=True)
     capacity = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
     is_active = models.BooleanField(default=True, db_index=True)
+    floor_status = models.CharField(
+        max_length=24,
+        choices=FloorStatus.choices,
+        default=FloorStatus.AVAILABLE,
+        db_index=True,
+    )
+    qr_token = models.CharField(max_length=64, null=True, blank=True, unique=True)
 
     class Meta:
         db_table = "cafe_table"
@@ -169,8 +187,15 @@ class CafeTable(models.Model):
             ),
         ]
 
+    def ensure_qr_token(self, save=True):
+        if not self.qr_token:
+            self.qr_token = secrets.token_urlsafe(24)
+            if save and self.pk:
+                self.save(update_fields=["qr_token"])
+        return self.qr_token
+
     def __str__(self):
-        return f"{self.table_label} ({self.capacity} seats)"
+        return f"{self.table_label} ({self.capacity} seats · {self.floor_status})"
 
 
 class Cart(models.Model):
@@ -262,6 +287,13 @@ class Order(models.Model):
     coupon = models.ForeignKey(
         "Coupon",
         on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
+    dining_session = models.ForeignKey(
+        "DiningSession",
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="orders",
@@ -1113,3 +1145,278 @@ class OutboundEmail(models.Model):
 
     def __str__(self):
         return f"{self.email_type} -> {self.recipient_email} ({self.status})"
+
+
+class StaffMember(models.Model):
+    """Operational floor staff profile without Django admin privileges."""
+
+    class Role(models.TextChoices):
+        HOST = "HOST", "Host"
+        WAITER = "WAITER", "Waiter"
+        RUNNER = "RUNNER", "Runner"
+        SUPERVISOR = "SUPERVISOR", "Supervisor"
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="staff_profile",
+    )
+    staff_code = models.CharField(max_length=20, unique=True)
+    full_name = models.CharField(max_length=120)
+    phone_no = models.CharField(max_length=20, blank=True, default="")
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.WAITER)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "cafe_staff"
+        ordering = ["id"]
+
+    def clean(self):
+        if self.user_id:
+            if self.user.is_staff or self.user.is_superuser:
+                raise ValidationError({"user": "Operational staff accounts must not have Django admin privileges."})
+            if hasattr(self.user, "admin_profile") or hasattr(self.user, "customer_profile"):
+                raise ValidationError({"user": "User already belongs to another portal role."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.full_name} ({self.staff_code} · {self.role})"
+
+
+class DiningSession(models.Model):
+    """In-cafe table dining session (5-minute checkout hold or open-ended active session)."""
+
+    class Status(models.TextChoices):
+        HOLD = "HOLD", "Hold"
+        ACTIVE = "ACTIVE", "Active"
+        DEPARTURE_REQUESTED = "DEPARTURE_REQUESTED", "Departure Requested"
+        CLOSED = "CLOSED", "Closed"
+        EXPIRED = "EXPIRED", "Expired"
+
+    LIVE_STATUSES = (Status.HOLD, Status.ACTIVE, Status.DEPARTURE_REQUESTED)
+
+    objects = models.Manager()
+
+    session_code = models.CharField(max_length=24, unique=True)
+    table = models.ForeignKey(
+        CafeTable,
+        on_delete=models.PROTECT,
+        related_name="dining_sessions",
+    )
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dining_sessions",
+    )
+    reservation = models.ForeignKey(
+        Reservation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dining_sessions",
+    )
+    guest_count = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
+    pin_hash = models.CharField(max_length=64, blank=True, default="")
+    status = models.CharField(max_length=24, choices=Status.choices, default=Status.ACTIVE, db_index=True)
+    # MySQL-compatible uniqueness guard: equals table_id while session is live, NULL when CLOSED/EXPIRED.
+    active_table_lock_id = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
+    hold_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    departure_requested_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_dining_sessions",
+    )
+
+    class Meta:
+        db_table = "cafe_dining_session"
+        ordering = ["-started_at"]
+        indexes = [
+            models.Index(fields=["table", "status"], name="idx_session_table_status"),
+            models.Index(fields=["customer", "status"], name="idx_session_cust_status"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(guest_count__gte=1),
+                name="chk_dining_session_guests_gte_1",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status="HOLD") | Q(hold_expires_at__isnull=False),
+                name="chk_dining_hold_requires_expiry",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status__in=["CLOSED", "EXPIRED"]) | Q(active_table_lock_id__isnull=True),
+                name="chk_dining_closed_releases_lock",
+            ),
+        ]
+
+    @staticmethod
+    def hash_pin(session_code: str, raw_pin: str) -> str:
+        key = settings.SECRET_KEY.encode("utf-8")
+        msg = f"dining-pin:{session_code}:{str(raw_pin).strip()}".encode("utf-8")
+        return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+    def issue_pin(self, save: bool = True) -> str:
+        """Generate a 6-digit PIN, store only its keyed HMAC hash, and return plaintext once."""
+        raw_pin = f"{secrets.randbelow(900000) + 100000}"
+        self.pin_hash = self.hash_pin(self.session_code, raw_pin)
+        if save and self.pk:
+            self.save(update_fields=["pin_hash"])
+        return raw_pin
+
+    def verify_pin(self, candidate_pin: str) -> bool:
+        if not self.pin_hash or not candidate_pin:
+            return False
+        expected = self.hash_pin(self.session_code, str(candidate_pin).strip())
+        return hmac.compare_digest(self.pin_hash, expected)
+
+    def clean(self):
+        if self.table_id and self.guest_count and self.guest_count > self.table.capacity:
+            raise ValidationError(
+                {"guest_count": f"{self.table.table_label} accommodates at most {self.table.capacity} guests."}
+            )
+        if self.status in self.LIVE_STATUSES:
+            self.active_table_lock_id = self.table_id
+        else:
+            self.active_table_lock_id = None
+        if self.status == self.Status.HOLD and not self.hold_expires_at:
+            raise ValidationError({"hold_expires_at": "Checkout hold requires a 5-minute expiry timestamp."})
+        if self.status == self.Status.ACTIVE:
+            self.hold_expires_at = None
+
+    def save(self, *args, **kwargs):
+        if not self.session_code:
+            self.session_code = f"SES-{secrets.token_hex(4).upper()}"
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.session_code} ({self.table.table_label} · {self.status})"
+
+
+class TableServiceRequest(models.Model):
+    """Customer assistance, water, departure, or cleaning request linked to a session."""
+
+    class RequestType(models.TextChoices):
+        WATER = "WATER", "Water"
+        ASSISTANCE = "ASSISTANCE", "Staff Assistance"
+        DEPARTURE = "DEPARTURE", "Departure Request"
+        CLEANING = "CLEANING", "Table Cleaning"
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        ACKNOWLEDGED = "ACKNOWLEDGED", "Acknowledged"
+        RESOLVED = "RESOLVED", "Resolved"
+
+    dining_session = models.ForeignKey(
+        DiningSession,
+        on_delete=models.CASCADE,
+        related_name="service_requests",
+    )
+    table = models.ForeignKey(
+        CafeTable,
+        on_delete=models.CASCADE,
+        related_name="service_requests",
+    )
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_requests",
+    )
+    request_type = models.CharField(max_length=20, choices=RequestType.choices)
+    note = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN, db_index=True)
+    handled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="handled_service_requests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "cafe_table_service_request"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="idx_srv_req_stat_created"),
+        ]
+
+    def __str__(self):
+        return f"{self.request_type} @ {self.table.table_label} ({self.status})"
+
+
+class WaitlistEntry(models.Model):
+    """Smart waiting list entry without fabricated wait-time estimates."""
+
+    class Status(models.TextChoices):
+        WAITING = "WAITING", "Waiting"
+        NOTIFIED = "NOTIFIED", "Notified"
+        SEATED = "SEATED", "Seated"
+        CANCELLED = "CANCELLED", "Cancelled"
+        EXPIRED = "EXPIRED", "Expired"
+
+    waitlist_code = models.CharField(max_length=24, unique=True)
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="waitlist_entries",
+    )
+    guest_name = models.CharField(max_length=120)
+    phone_no = models.CharField(max_length=20)
+    party_size = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
+    preferred_table = models.ForeignKey(
+        CafeTable,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="waitlist_preferences",
+    )
+    assigned_table = models.ForeignKey(
+        CafeTable,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="waitlist_assignments",
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.WAITING, db_index=True)
+    notified_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "cafe_waitlist_entry"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["status", "party_size", "created_at"], name="idx_waitlist_stat_party"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(party_size__gte=1),
+                name="chk_waitlist_party_size_gte_1",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.waitlist_code:
+            self.waitlist_code = f"WL-{secrets.token_hex(4).upper()}"
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.waitlist_code} ({self.guest_name}, {self.party_size}p · {self.status})"

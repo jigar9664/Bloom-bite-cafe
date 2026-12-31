@@ -1,5 +1,12 @@
 {
   "skills": {
+    "css-animations": {
+      "commit": "51cae7820bbbd8230bf906e63f5ba81896ea41a3",
+      "computedHash": "824d5a38e1995d996f864d656a6909d8d9b33d948a8d0d999242146c70d08484",
+      "skillPath": "skills/web/animations/css/SKILL.md",
+      "source": "hzblj/skills",
+      "sourceType": "github"
+    },
     "django-access-review": {
       "commit": "6bc9c0e69772c3511c424a063e78f396566927dd",
       "computedHash": "b705c11bf2cb4a55be0a7e04f130c29e1afaca022b5b6a505d11f42f90169430",
@@ -42,6 +49,41 @@
       "source": "anthropics/skills",
       "sourceType": "github"
     },
+    "gsap-core": {
+      "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
+      "computedHash": "dfc8ba849fa8b81c8cc60964ee2a5fa8db4b2a2611801cf549a5b267b8284fa5",
+      "skillPath": "skills/gsap-core/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
+    },
+    "gsap-performance": {
+      "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
+      "computedHash": "4dd4382cad329927a248fbe55c426901f2bf4f5c598db6ef5ec38c19861b829f",
+      "skillPath": "skills/gsap-performance/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
+    },
+    "gsap-scrolltrigger": {
+      "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
+      "computedHash": "c29c5a0fb1506a7f577fe68282eafc6df14b8d2b8ecd24f1f05836f5a0957b67",
+      "skillPath": "skills/gsap-scrolltrigger/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
+    },
+    "gsap-timeline": {
+      "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
+      "computedHash": "622140f48b7aa6bcf2f4d4c050b8fa20effa533688a1650854f5ffc1be169a0b",
+      "skillPath": "skills/gsap-timeline/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
+    },
+    "impeccable": {
+      "commit": "98b3a9d307d5e2477bac5fba66b557c8728bf3ad",
+      "computedHash": "d62a3e1c2444b2a21e23bb47384fe38b615616cecafe6026aea2fb78f0b8ed1a",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "source": "pbakaus/impeccable",
+      "sourceType": "github"
+    },
     "mysql-patterns": {
       "commit": "b5aa19e15c8fd370319ea22f8d1104d42aa0af34",
       "computedHash": "7556fae8681a04fec2a4e5bc476933059bb4d01c6ea225914779869cdb41a00b",
@@ -49,11 +91,25 @@
       "source": "affaan-m/ECC",
       "sourceType": "github"
     },
+    "performance": {
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "computedHash": "06902ebc4a8b91bfb8d1a99a03f186f0535b03d1a776ef751206104ef9b86c4c",
+      "skillPath": "skills/performance/SKILL.md",
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
+    },
     "responsive-design": {
       "commit": "6bd882757248cbe78282d8625b61fec169bf3045",
       "computedHash": "3ff2c1acd7067b5fbd30dc370364054f7d470d26e288cf3d454fed457478cdc0",
       "skillPath": "plugins/ui-design/skills/responsive-design/SKILL.md",
       "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "web-design-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5994e4cfd86144903d2ba750f862b9e36af15e3297aac983679e347b99f6cb71",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
       "sourceType": "github"
     }
   },

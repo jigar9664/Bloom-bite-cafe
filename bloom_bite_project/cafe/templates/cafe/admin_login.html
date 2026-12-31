@@ -10,7 +10,7 @@
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png">
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=30" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=33" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}?v=3" rel="stylesheet" />
 </head>
 
@@ -47,11 +47,15 @@
 
   <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
   <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
+  <div id="bbAdminLoginBootConfig" class="d-none" data-demo-mode="{{ BB_DEMO_MODE|yesno:'true,false' }}" data-static-images-url="{% static 'cafe/images/' %}"></div>
   <script>
-    window.BB_DEMO_MODE = {{ BB_DEMO_MODE|yesno:"true,false" }};
-    window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
+    (function () {
+      var cfg = document.getElementById("bbAdminLoginBootConfig");
+      window.BB_DEMO_MODE = cfg ? cfg.getAttribute("data-demo-mode") === "true" : false;
+      window.BB_STATIC_IMAGES_URL = cfg ? (cfg.getAttribute("data-static-images-url") || "/static/cafe/images/") : "/static/cafe/images/";
+    })();
   </script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=31"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=33"></script>
 </body>
 
 </html>

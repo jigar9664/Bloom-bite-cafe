@@ -1,0 +1,75 @@
+{% extends 'cafe/admin_base.html' %}
+
+{% block admin_title %}Staff Accounts | Bloom &amp; Bite Cafe Admin{% endblock %}
+
+{% block admin_content %}
+<div class="admin_page_header">
+  <div>
+    <h1>Floor Staff Accounts</h1>
+    <p>Provision operational floor staff without Django admin privileges and manage active access.</p>
+  </div>
+</div>
+
+<div class="row">
+  <div class="col-lg-4 mb-4">
+    <div class="admin_panel_card">
+      <h2 class="h5 mb-3">Create Floor Staff</h2>
+      <form id="adminStaffCreateForm" novalidate>
+        <div class="form-group">
+          <label for="stfFullName">Full Name</label>
+          <input type="text" id="stfFullName" class="form-control" required placeholder="e.g. Aarav Patel">
+        </div>
+        <div class="form-group">
+          <label for="stfEmail">Email Address</label>
+          <input type="email" id="stfEmail" class="form-control" required placeholder="staff@bloomandbitecafe.in">
+        </div>
+        <div class="form-group">
+          <label for="stfPhone">Phone Number</label>
+          <input type="tel" id="stfPhone" class="form-control" placeholder="9876543210">
+        </div>
+        <div class="form-group">
+          <label for="stfRole">Operational Role</label>
+          <select id="stfRole" class="form-control">
+            <option value="WAITER">Waiter</option>
+            <option value="HOST">Host</option>
+            <option value="RUNNER">Runner</option>
+            <option value="SUPERVISOR">Supervisor</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="stfPassword">Initial Password</label>
+          <input type="password" id="stfPassword" class="form-control" required placeholder="At least 8 strong characters">
+        </div>
+        <div id="adminStaffFeedback" class="booking_feedback mb-2" role="status" aria-live="polite"></div>
+        <button type="submit" class="bb_btn_primary w-100" id="adminStaffSubmitBtn">Create Staff Account</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-8 mb-4">
+    <div class="admin_panel_card">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h5 mb-0">Registered Floor Staff</h2>
+        <button type="button" class="admin_action_btn" id="adminStaffRefreshBtn">Refresh</button>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Name</th>
+              <th>Email</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="adminStaffTbody">
+            <tr><td colspan="6" class="text-center text-muted py-4">Loading staff accounts...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

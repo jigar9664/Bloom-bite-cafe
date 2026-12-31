@@ -21,4 +21,7 @@ urlpatterns = [
     path("portal/reports/", views.admin_reports, name="admin_reports"),
     path("portal/markups/", views.admin_markups, name="admin_markups"),
     path("portal/coupons/", views.admin_coupons, name="admin_coupons"),
+    path("portal/staff/", views.admin_staff, name="admin_staff"),
+    path("staff/login/", views.staff_login, name="staff_login"),
+    path("staff/", views.staff_portal, name="staff_portal"),
 ]

@@ -4032,3 +4032,914 @@ class Phase17EEmailQueueConcurrencyAndAuditTests(TransactionTestCase):
         self.assertEqual(email_row.status, OutboundEmail.Status.FAILED)
         self.assertEqual(email_row.attempts, 3)
         self.assertIn("Simulated SMTP outage", email_row.last_error)
+
+
+class Phase18BFloorModelsAndStaffRoleTests(TransactionTestCase):
+    """Phase 18B: Floor models, constraints, role isolation, PIN hashing, holds, and concurrency."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+
+    def test_staff_role_isolation_and_create_cafe_staff_command(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory
+        from cafe.api.permissions import IsCafeAdmin, IsCafeStaff
+        from cafe.models import StaffMember
+
+        User = get_user_model()
+        call_command(
+            "create_cafe_staff",
+            email="staff18b@bloomandbitecafe.in",
+            full_name="Floor Host",
+            phone="9876501122",
+            role="HOST",
+            staff_code="STF-18B",
+            password="StaffStrong!12345",
+        )
+        staff_user = User.objects.get(email="staff18b@bloomandbitecafe.in")
+        self.assertFalse(staff_user.is_staff)
+        self.assertFalse(staff_user.is_superuser)
+        self.assertTrue(staff_user.staff_profile.is_active)
+
+        factory = APIRequestFactory()
+        req = factory.get("/")
+        req.user = staff_user
+        self.assertTrue(IsCafeStaff().has_permission(req, None))
+        self.assertFalse(IsCafeAdmin().has_permission(req, None))
+
+        # Cannot grant Django admin privileges to a StaffMember
+        admin_user = User.objects.create_user(
+            username="badstaff@example.com",
+            email="badstaff@example.com",
+            password="StrongPass!123",
+            is_staff=True,
+        )
+        with self.assertRaises(ValidationError):
+            StaffMember.objects.create(
+                user=admin_user,
+                staff_code="STF-BAD",
+                full_name="Bad Staff",
+            )
+
+    def test_pin_hashing_state_transitions_hold_reconciliation_and_protection_window(self):
+        from datetime import datetime, timedelta
+        from decimal import Decimal
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+        from cafe.floor_state import (
+            activate_walkin_session,
+            confirm_table_cleaned,
+            create_table_hold,
+            reconcile_expired_holds,
+            release_table_to_cleaning,
+            request_departure,
+        )
+        from cafe.models import (
+            CafeTable,
+            Customer,
+            DiningSession,
+            MenuItem,
+            Order,
+            OrderItem,
+            Payment,
+            Reservation,
+            StaffMember,
+            TableServiceRequest,
+            WaitlistEntry,
+        )
+
+        User = get_user_model()
+        staff_user = User.objects.create_user(
+            username="waiter18b@example.com",
+            email="waiter18b@example.com",
+            password="StaffStrong!123",
+            is_staff=False,
+        )
+        StaffMember.objects.create(user=staff_user, staff_code="STF-W1", full_name="Waiter One")
+
+        cust_user = User.objects.create_user(
+            username="guest18b@example.com",
+            email="guest18b@example.com",
+            password="CustStrong!123",
+        )
+        cust = Customer.objects.create(
+            user=cust_user,
+            customer_code="CUST-18B",
+            full_name="Guest 18B",
+            phone_no="9876540001",
+        )
+
+        self.assertEqual(CafeTable.objects.count(), 16)
+        self.assertEqual(sum(CafeTable.objects.values_list("capacity", flat=True)), 40)
+
+        solo_table = CafeTable.objects.get(table_label="Table 1")
+        token = solo_table.ensure_qr_token()
+        self.assertTrue(len(token) >= 16)
+
+        # 1. 5-minute HOLD + 6-digit HMAC PIN (never plaintext)
+        hold_sess, raw_pin = create_table_hold(solo_table.id, guest_count=1, customer=cust)
+        self.assertEqual(len(raw_pin), 6)
+        self.assertNotEqual(hold_sess.pin_hash, raw_pin)
+        self.assertTrue(hold_sess.verify_pin(raw_pin))
+        self.assertFalse(hold_sess.verify_pin("000000"))
+        solo_table.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.HELD)
+
+        # Regenerate PIN securely
+        new_pin = hold_sess.issue_pin()
+        self.assertTrue(hold_sess.verify_pin(new_pin))
+        self.assertFalse(hold_sess.verify_pin(raw_pin))
+
+        # Expire unpaid HOLD -> returns table to AVAILABLE
+        DiningSession.objects.filter(pk=hold_sess.pk).update(
+            hold_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        self.assertEqual(reconcile_expired_holds(table=solo_table), 1)
+        hold_sess.refresh_from_db()
+        solo_table.refresh_from_db()
+        self.assertEqual(hold_sess.status, DiningSession.Status.EXPIRED)
+        self.assertIsNone(hold_sess.active_table_lock_id)
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+        # Expired HOLD with PAID order promotes to ACTIVE instead of dropping table
+        paid_hold, _ = create_table_hold(solo_table.id, guest_count=1, customer=cust)
+        item = MenuItem.objects.first()
+        ord_obj = Order.objects.create(
+            order_number="ORD-18BHOLD",
+            customer=cust,
+            table=solo_table,
+            service_type=Order.ServiceType.DINE_IN,
+            dining_session=paid_hold,
+            subtotal_amount=item.price,
+            total_amount=item.price,
+        )
+        OrderItem.objects.create(
+            order=ord_obj,
+            menu_item=item,
+            item_name_snapshot=item.name,
+            unit_price_snapshot=item.price,
+            quantity=1,
+            line_total=item.price,
+        )
+        Payment.objects.create(
+            order=ord_obj,
+            customer=cust,
+            payment_method=Payment.Method.UPI,
+            payment_status=Payment.Status.PAID,
+            transaction_ref="pay_18b_test",
+            amount=item.price,
+        )
+        DiningSession.objects.filter(pk=paid_hold.pk).update(
+            hold_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        reconcile_expired_holds(table=solo_table)
+        paid_hold.refresh_from_db()
+        solo_table.refresh_from_db()
+        self.assertEqual(paid_hold.status, DiningSession.Status.ACTIVE)
+        self.assertIsNone(paid_hold.hold_expires_at)
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.OCCUPIED)
+
+        # Multiple orders under one DiningSession + departure -> cleaning -> available
+        ord_obj_2 = Order.objects.create(
+            order_number="ORD-18B2",
+            customer=cust,
+            table=solo_table,
+            service_type=Order.ServiceType.DINE_IN,
+            dining_session=paid_hold,
+            subtotal_amount=item.price,
+            total_amount=item.price,
+        )
+        self.assertEqual(paid_hold.orders.count(), 2)
+        TableServiceRequest.objects.create(
+            dining_session=paid_hold,
+            table=solo_table,
+            customer=cust,
+            request_type=TableServiceRequest.RequestType.WATER,
+        )
+        request_departure(paid_hold.id, customer=cust)
+        solo_table.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.DEPARTURE_REQUESTED)
+
+        release_table_to_cleaning(paid_hold.id, staff_user=staff_user)
+        solo_table.refresh_from_db()
+        paid_hold.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.CLEANING)
+        self.assertEqual(paid_hold.status, DiningSession.Status.CLOSED)
+        self.assertIsNone(paid_hold.active_table_lock_id)
+
+        confirm_table_cleaned(solo_table.id, staff_user=staff_user)
+        solo_table.refresh_from_db()
+        self.assertEqual(solo_table.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+        # Historical order without dining_session preserved
+        hist_ord = Order.objects.create(
+            order_number="ORD-HIST18B",
+            customer=cust,
+            service_type=Order.ServiceType.COUNTER_PICKUP,
+            subtotal_amount=Decimal("100.00"),
+            total_amount=Decimal("100.00"),
+        )
+        self.assertIsNone(hist_ord.dining_session)
+
+        # WaitlistEntry works without fabricated wait-time estimate
+        wl = WaitlistEntry.objects.create(
+            customer=cust,
+            guest_name="Walk-in Guest",
+            phone_no="9876540001",
+            party_size=2,
+        )
+        self.assertEqual(wl.status, WaitlistEntry.Status.WAITING)
+
+        # 75-minute reservation protection window blocks walk-in seating (deterministic 10:00 AM IST)
+        from unittest.mock import patch
+        table_4 = CafeTable.objects.get(table_label="Table 11")
+        future_day = timezone.localdate() + timedelta(days=2)
+        tz = timezone.get_current_timezone()
+        mock_now = timezone.make_aware(datetime.combine(future_day, datetime.strptime("10:00", "%H:%M").time()), tz)
+        Reservation.objects.create(
+            reservation_code="RES-18BPROT",
+            customer=cust,
+            table=table_4,
+            reservation_date=future_day,
+            start_time=datetime.strptime("10:45", "%H:%M").time(),
+            duration_minutes=60,
+            end_time=datetime.strptime("11:45", "%H:%M").time(),
+            guest_count=4,
+            status=Reservation.Status.CONFIRMED,
+        )
+        with patch("cafe.floor_state.timezone.localtime", return_value=mock_now):
+            with self.assertRaises(ValidationError):
+                activate_walkin_session(table_4.id, guest_count=4, assigned_by=staff_user)
+
+    def test_concurrent_table_hold_allows_only_one_live_session(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connections
+        from cafe.floor_state import create_table_hold
+        from cafe.models import CafeTable, DiningSession
+
+        table_2 = CafeTable.objects.get(table_label="Table 5")
+        results = []
+
+        def worker():
+            try:
+                create_table_hold(table_2.id, guest_count=2)
+                results.append("ok")
+            except Exception:
+                results.append("conflict")
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: worker(), range(2)))
+
+        self.assertEqual(sorted(results), ["conflict", "ok"])
+        self.assertEqual(
+            DiningSession.objects.filter(table=table_2, status__in=DiningSession.LIVE_STATUSES).count(),
+            1,
+        )
+
+
+class Phase18CFloorApiAndConcurrencyTests(TransactionTestCase):
+    """Phase 18C: Staff auth, floor APIs, QR/PIN join, multi-order sessions, waitlist, and late Razorpay."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+
+    def _csrf(self, cl):
+        r = cl.get(reverse("api_v1:auth_csrf"))
+        self.assertEqual(r.status_code, 200)
+        return cl.cookies["csrftoken"].value
+
+    def test_staff_auth_permissions_qr_pin_multi_order_waitlist_and_late_razorpay(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.contrib.auth import get_user_model
+        from django.test import override_settings
+        from django.utils import timezone
+        from cafe.models import (
+            Admin,
+            CafeTable,
+            Customer,
+            DiningSession,
+            MenuItem,
+            Notification,
+            Order,
+            Payment,
+        )
+
+        User = get_user_model()
+        call_command(
+            "create_cafe_staff",
+            email="staff18c@bloomandbitecafe.in",
+            full_name="Floor Staff 18C",
+            phone="9876501199",
+            role="WAITER",
+            staff_code="STF-18C",
+            password="StaffStrong!12345",
+        )
+        adm_user = User.objects.create_user(
+            username="adm18c@bloomandbitecafe.in",
+            email="adm18c@bloomandbitecafe.in",
+            password="AdminStrong!12345",
+            is_staff=True,
+        )
+        Admin.objects.create(user=adm_user, employee_code="EMP-18C", role_title="Manager")
+
+        cust1_u = User.objects.create_user(username="c1_18c@example.com", email="c1_18c@example.com", password="CustStrong!123")
+        cust1 = Customer.objects.create(user=cust1_u, customer_code="CUST-18C1", full_name="Cust One", phone_no="9876500001")
+        cust2_u = User.objects.create_user(username="c2_18c@example.com", email="c2_18c@example.com", password="CustStrong!123")
+        cust2 = Customer.objects.create(user=cust2_u, customer_code="CUST-18C2", full_name="Cust Two", phone_no="9876500002")
+
+        staff_cl = APIClient()
+        c1_cl = APIClient()
+        c2_cl = APIClient()
+
+        # 1. Staff login & strict permission isolation
+        sc = self._csrf(staff_cl)
+        s_login = staff_cl.post(
+            reverse("api_v1:auth_staff_login"),
+            data={"email": "staff18c@bloomandbitecafe.in", "password": "StaffStrong!12345"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=sc,
+        )
+        self.assertEqual(s_login.status_code, 200)
+        self.assertEqual(staff_cl.get(reverse("api_v1:auth_session")).json()["role"], "staff")
+        self.assertEqual(staff_cl.get(reverse("api_v1:staff_floor")).status_code, 200)
+        self.assertEqual(staff_cl.get(reverse("api_v1:admin_dashboard")).status_code, 403)
+        self.assertEqual(staff_cl.get(reverse("api_v1:admin_payments")).status_code, 403)
+        self.assertEqual(staff_cl.get(reverse("api_v1:my_table")).status_code, 403)
+
+        # Customer login
+        c1_csrf = self._csrf(c1_cl)
+        self.assertEqual(
+            c1_cl.post(reverse("api_v1:auth_login"), data={"email": "c1_18c@example.com", "password": "CustStrong!123"}, content_type="application/json", HTTP_X_CSRFTOKEN=c1_csrf).status_code,
+            200,
+        )
+        c2_csrf = self._csrf(c2_cl)
+        self.assertEqual(
+            c2_cl.post(reverse("api_v1:auth_login"), data={"email": "c2_18c@example.com", "password": "CustStrong!123"}, content_type="application/json", HTTP_X_CSRFTOKEN=c2_csrf).status_code,
+            200,
+        )
+        self.assertEqual(c1_cl.get(reverse("api_v1:staff_floor")).status_code, 403)
+
+        # 2. Live availability & smallest-fit recommendation
+        avail = c1_cl.get(reverse("api_v1:floor_availability") + "?guest_count=1").json()
+        self.assertEqual(len(avail["tables"]), 16)
+        self.assertEqual(avail["recommended_table_id"], CafeTable.objects.get(table_label="Table 1").id)
+
+        # 3. 5-min checkout hold + direct-order bypass protection
+        hold_resp = c1_cl.post(
+            reverse("api_v1:floor_hold"),
+            data={"guest_count": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(hold_resp.status_code, 201)
+        hold_data = hold_resp.json()
+        table1_id = hold_data["table_id"]
+        sess_id = hold_data["id"]
+
+        # Customer 2 cannot bypass hold via direct-order API
+        item = MenuItem.objects.first()
+        bypass_resp = c2_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": table1_id,
+                "payment_method": "CASH",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(bypass_resp.status_code, 409)
+
+        # 4. QR + PIN hold protection: Customer 2 CANNOT bypass Customer 1's HOLD via QR/PIN (403) or dining_session_id (403)
+        t1 = CafeTable.objects.get(pk=table1_id)
+        t1.ensure_qr_token()
+        c2_hold_bypass = c2_cl.post(
+            reverse("api_v1:floor_qr_join"),
+            data={"qr_token": t1.qr_token, "pin": hold_data["dining_pin"]},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(c2_hold_bypass.status_code, 403)
+
+        c2_sess_bypass = c2_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "dining_session_id": sess_id,
+                "payment_method": "CASH",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(c2_sess_bypass.status_code, 403)
+
+        # Customer 1 activates their own hold via QR + PIN -> ACTIVE; then wrong PIN is 400 and Customer 2 joining ACTIVE with valid PIN succeeds
+        c1_join = c1_cl.post(
+            reverse("api_v1:floor_qr_join"),
+            data={"qr_token": t1.qr_token, "pin": hold_data["dining_pin"]},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(c1_join.status_code, 200)
+        self.assertEqual(c1_join.json()["status"], "ACTIVE")
+
+        bad_join = c2_cl.post(
+            reverse("api_v1:floor_qr_join"),
+            data={"qr_token": t1.qr_token, "pin": "000000"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(bad_join.status_code, 400)
+
+        good_join = c2_cl.post(
+            reverse("api_v1:floor_qr_join"),
+            data={"qr_token": t1.qr_token, "pin": hold_data["dining_pin"]},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(good_join.status_code, 200)
+        self.assertEqual(good_join.json()["status"], "ACTIVE")
+
+        # 5. Multiple orders linked to one DiningSession + My Table + service requests + cleaning
+        o1 = c1_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "dining_session_id": sess_id,
+                "payment_method": "CASH",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(o1.status_code, 201)
+        o2 = c2_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "dining_session_id": sess_id,
+                "payment_method": "CASH",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(o2.status_code, 201)
+        self.assertEqual(Order.objects.filter(dining_session_id=sess_id).count(), 2)
+
+        my_tbl = c1_cl.get(reverse("api_v1:my_table")).json()
+        self.assertTrue(my_tbl["active"])
+        self.assertEqual(len(my_tbl["session"]["orders"]), 2)
+
+        # Service request & duplicate prevention
+        w1 = c1_cl.post(
+            reverse("api_v1:my_table_service_request"),
+            data={"request_type": "WATER"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(w1.status_code, 201)
+        w_dup = c1_cl.post(
+            reverse("api_v1:my_table_service_request"),
+            data={"request_type": "WATER"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(w_dup.status_code, 409)
+
+        # Departure -> Staff release -> Staff mark clean
+        dep = c1_cl.post(
+            reverse("api_v1:my_table_service_request"),
+            data={"request_type": "DEPARTURE"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(dep.status_code, 201)
+        rel = staff_cl.post(reverse("api_v1:staff_table_release", args=[table1_id]), HTTP_X_CSRFTOKEN=sc)
+        self.assertEqual(rel.status_code, 200)
+        self.assertEqual(rel.json()["floor_status"], "CLEANING")
+        cln = staff_cl.post(reverse("api_v1:staff_table_mark_clean", args=[table1_id]), HTTP_X_CSRFTOKEN=sc)
+        self.assertEqual(cln.status_code, 200)
+        self.assertEqual(cln.json()["floor_status"], "AVAILABLE")
+
+        # 6. Waitlist add, duplicate guard & staff seat
+        wl = c1_cl.post(reverse("api_v1:waitlist"), data={"party_size": 2}, content_type="application/json", HTTP_X_CSRFTOKEN=c1_csrf)
+        self.assertEqual(wl.status_code, 201)
+        wl_dup = c1_cl.post(reverse("api_v1:waitlist"), data={"party_size": 2}, content_type="application/json", HTTP_X_CSRFTOKEN=c1_csrf)
+        self.assertEqual(wl_dup.status_code, 409)
+        wl_seat = staff_cl.post(reverse("api_v1:staff_waitlist_seat", args=[wl.json()["id"]]), HTTP_X_CSRFTOKEN=sc)
+        self.assertEqual(wl_seat.status_code, 200)
+        self.assertEqual(wl_seat.json()["status"], "SEATED")
+
+        # 7. Late Razorpay capture after hold expiry never steals an occupied table
+        t2 = CafeTable.objects.get(table_label="Table 2")
+        late_hold = c1_cl.post(
+            reverse("api_v1:floor_hold"),
+            data={"table_id": t2.id, "guest_count": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        ).json()
+        late_ord = c1_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "dining_session_id": late_hold["id"],
+                "payment_method": "UPI",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        ).json()
+        # Expire hold, then Staff seats Cust 2 on Table 2
+        DiningSession.objects.filter(pk=late_hold["id"]).update(
+            hold_expires_at=timezone.now() - timedelta(minutes=2)
+        )
+        c2_seat = staff_cl.post(
+            reverse("api_v1:staff_table_seat", args=[t2.id]),
+            data={"guest_count": 1},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=sc,
+        )
+        self.assertEqual(c2_seat.status_code, 201)
+
+        # Now late Razorpay verify succeeds for Cust 1's order WITHOUT displacing Cust 2!
+        pay_row = Payment.objects.get(order_id=late_ord["id"])
+        pay_row.masked_details = "UPI | RZP:order_late_18c"
+        pay_row.save(update_fields=["masked_details"])
+
+        class _FakeClient:
+            class utility:
+                @staticmethod
+                def verify_payment_signature(params):
+                    return True
+
+            class payment:
+                @staticmethod
+                def fetch(pid):
+                    return {
+                        "id": pid,
+                        "order_id": "order_late_18c",
+                        "status": "captured",
+                        "amount": int(pay_row.amount * 100),
+                        "currency": "INR",
+                    }
+
+        with override_settings(RAZORPAY_KEY_ID="rzp_test_18c", RAZORPAY_KEY_SECRET="rzp_secret_18c"):
+            with patch("cafe.api.payment_views._get_razorpay_client", return_value=(_FakeClient(), "rzp_test_18c", None)):
+                ver = c1_cl.post(
+                    reverse("api_v1:razorpay_verify"),
+                    data={
+                        "order_id": late_ord["id"],
+                        "razorpay_order_id": "order_late_18c",
+                        "razorpay_payment_id": "pay_late_18c",
+                        "razorpay_signature": "sig_ok",
+                    },
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=c1_csrf,
+                )
+        self.assertEqual(ver.status_code, 200)
+        pay_row.refresh_from_db()
+        self.assertEqual(pay_row.payment_status, Payment.Status.PAID)
+        t2.refresh_from_db()
+        self.assertEqual(t2.floor_status, CafeTable.FloorStatus.OCCUPIED)
+        self.assertEqual(
+            DiningSession.objects.get(table=t2, status__in=DiningSession.LIVE_STATUSES).id,
+            c2_seat.json()["id"],
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=adm_user,
+                dedupe_key__startswith=f"admin_late_pay_reassign_{late_ord['id']}",
+            ).exists()
+        )
+
+    def test_concurrent_api_floor_hold_only_one_succeeds(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.contrib.auth import get_user_model
+        from django.db import connections
+        from cafe.models import CafeTable, Customer
+
+        User = get_user_model()
+        u1 = User.objects.create_user(username="ch1@example.com", email="ch1@example.com", password="CustStrong!123")
+        Customer.objects.create(user=u1, customer_code="CUST-CH1", full_name="CH1", phone_no="9876500011")
+        u2 = User.objects.create_user(username="ch2@example.com", email="ch2@example.com", password="CustStrong!123")
+        Customer.objects.create(user=u2, customer_code="CUST-CH2", full_name="CH2", phone_no="9876500012")
+
+        table6 = CafeTable.objects.get(table_label="Table 6")
+        statuses = []
+
+        def worker(email):
+            try:
+                cl = APIClient()
+                csrf = self._csrf(cl)
+                cl.post(reverse("api_v1:auth_login"), data={"email": email, "password": "CustStrong!123"}, content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+                csrf = cl.cookies["csrftoken"].value
+                r = cl.post(
+                    reverse("api_v1:floor_hold"),
+                    data={"table_id": table6.id, "guest_count": 2},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
+                )
+                statuses.append(r.status_code)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(worker, ["ch1@example.com", "ch2@example.com"]))
+
+        self.assertEqual(sorted(statuses), [201, 409])
+
+
+class Phase18DStaffPortalAndAdminStaffTests(TestCase):
+    """Phase 18D: Staff portal routes, admin-only staff CRUD, smart seat, and staff notifications."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+
+    def _csrf(self, cl):
+        r = cl.get(reverse("api_v1:auth_csrf"))
+        self.assertEqual(r.status_code, 200)
+        return cl.cookies["csrftoken"].value
+
+    def test_staff_portal_routes_and_admin_staff_management(self):
+        from django.contrib.auth import get_user_model
+        from cafe.models import Admin, Customer, StaffMember
+
+        User = get_user_model()
+        adm_u = User.objects.create_user(
+            username="adm18d@bloomandbitecafe.in",
+            email="adm18d@bloomandbitecafe.in",
+            password="AdminStrong!12345",
+            is_staff=True,
+        )
+        Admin.objects.create(user=adm_u, employee_code="EMP-18D", role_title="Manager")
+
+        cust_u = User.objects.create_user(
+            username="cust18d@example.com",
+            email="cust18d@example.com",
+            password="CustStrong!12345",
+        )
+        Customer.objects.create(user=cust_u, customer_code="CUST-18D", full_name="Cust 18D", phone_no="9876500099")
+
+        adm_cl = APIClient()
+        cust_cl = APIClient()
+        stf_cl = APIClient()
+
+        # Anonymous access
+        self.assertEqual(stf_cl.get(reverse("cafe:staff_login")).status_code, 200)
+        self.assertEqual(stf_cl.get(reverse("cafe:staff_portal")).status_code, 302)
+
+        # Customer blocked from /staff/ and /portal/staff/
+        c_csrf = self._csrf(cust_cl)
+        self.assertEqual(
+            cust_cl.post(reverse("api_v1:auth_login"), data={"email": "cust18d@example.com", "password": "CustStrong!12345"}, content_type="application/json", HTTP_X_CSRFTOKEN=c_csrf).status_code,
+            200,
+        )
+        self.assertEqual(cust_cl.get(reverse("cafe:staff_portal")).status_code, 403)
+        self.assertEqual(cust_cl.get(reverse("cafe:admin_staff")).status_code, 403)
+
+        # Admin provisions floor staff via /api/v1/admin/staff/
+        a_csrf = self._csrf(adm_cl)
+        self.assertEqual(
+            adm_cl.post(reverse("api_v1:auth_admin_login"), data={"email": "adm18d@bloomandbitecafe.in", "password": "AdminStrong!12345"}, content_type="application/json", HTTP_X_CSRFTOKEN=a_csrf).status_code,
+            200,
+        )
+        self.assertEqual(adm_cl.get(reverse("cafe:admin_staff")).status_code, 200)
+        a_csrf = adm_cl.cookies["csrftoken"].value
+
+        created = adm_cl.post(
+            reverse("api_v1:admin_staff"),
+            data={
+                "full_name": "Floor Staff 18D",
+                "email": "staff18d@bloomandbitecafe.in",
+                "phone_no": "9876541111",
+                "role": "HOST",
+                "password": "StaffStrong!12345",
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=a_csrf,
+        )
+        self.assertEqual(created.status_code, 201)
+        staff_id = created.json()["id"]
+        stf_user = User.objects.get(email="staff18d@bloomandbitecafe.in")
+        self.assertFalse(stf_user.is_staff)
+        self.assertFalse(stf_user.is_superuser)
+
+        # Staff logs in -> /staff/ 200, /portal/staff/ 403, smart-seat 201, notifications 200
+        s_csrf = self._csrf(stf_cl)
+        self.assertEqual(
+            stf_cl.post(reverse("api_v1:auth_staff_login"), data={"email": "staff18d@bloomandbitecafe.in", "password": "StaffStrong!12345"}, content_type="application/json", HTTP_X_CSRFTOKEN=s_csrf).status_code,
+            200,
+        )
+        s_csrf = stf_cl.cookies["csrftoken"].value
+        self.assertEqual(stf_cl.get(reverse("cafe:staff_portal")).status_code, 200)
+        self.assertEqual(stf_cl.get(reverse("cafe:admin_staff")).status_code, 403)
+        self.assertEqual(stf_cl.get(reverse("api_v1:admin_staff")).status_code, 403)
+
+        smart = stf_cl.post(
+            reverse("api_v1:staff_table_smart_seat"),
+            data={"guest_count": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(smart.status_code, 201)
+        self.assertEqual(smart.json()["table_capacity"], 2)
+        self.assertEqual(len(smart.json()["dining_pin"]), 6)
+
+        notifs = stf_cl.get(reverse("api_v1:staff_notifications"))
+        self.assertEqual(notifs.status_code, 200)
+
+        # Admin deactivates staff -> immediately blocked from /staff/floor/
+        deact = adm_cl.patch(
+            reverse("api_v1:admin_staff_detail", args=[staff_id]),
+            data={"is_active": False},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=a_csrf,
+        )
+        self.assertEqual(deact.status_code, 200)
+        self.assertFalse(deact.json()["is_active"])
+        self.assertEqual(stf_cl.get(reverse("api_v1:staff_floor")).status_code, 403)
+
+
+class Phase18ECustomerCheckoutQrMyTableTests(TestCase):
+    """Phase 18E: Customer hold release, ownership, and counter pickup regression tests."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.c1_user = User.objects.create_user(username="cust18e1@bloomandbitecafe.in", email="cust18e1@bloomandbitecafe.in", password="StrongPassword!123")
+        self.c1 = Customer.objects.create(user=self.c1_user, customer_code="C-18E1", full_name="Cust 18E One", phone_no="9876501801", address="Ahmedabad")
+        self.c2_user = User.objects.create_user(username="cust18e2@bloomandbitecafe.in", email="cust18e2@bloomandbitecafe.in", password="StrongPassword!123")
+        self.c2 = Customer.objects.create(user=self.c2_user, customer_code="C-18E2", full_name="Cust 18E Two", phone_no="9876501802", address="Ahmedabad")
+
+    def test_hold_release_ownership_and_counter_pickup(self):
+        cl1 = Client()
+        cl2 = Client()
+        cl1.force_login(self.c1_user)
+        cl2.force_login(self.c2_user)
+        cl1.get(reverse("api_v1:auth_csrf"))
+        cl2.get(reverse("api_v1:auth_csrf"))
+        csrf1 = cl1.cookies["csrftoken"].value
+        csrf2 = cl2.cookies["csrftoken"].value
+
+        tbl = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        hold_res = cl1.post(
+            reverse("api_v1:floor_hold"),
+            data={"table_id": tbl.id, "guest_count": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf1,
+        )
+        self.assertEqual(hold_res.status_code, 201)
+        sess_id = hold_res.json()["id"]
+
+        # Another customer cannot release c1's hold
+        bad_rel = cl2.post(
+            reverse("api_v1:floor_hold_release"),
+            data={"dining_session_id": sess_id},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf2,
+        )
+        self.assertEqual(bad_rel.status_code, 200)
+        self.assertFalse(bad_rel.json()["released"])
+        tbl.refresh_from_db()
+        self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.HELD)
+
+        # c1 releases own hold -> table returns to AVAILABLE so c2 can hold it
+        ok_rel = cl1.post(
+            reverse("api_v1:floor_hold_release"),
+            data={"dining_session_id": sess_id},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf1,
+        )
+        self.assertEqual(ok_rel.status_code, 200)
+        self.assertTrue(ok_rel.json()["released"])
+        tbl.refresh_from_db()
+        self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+        # Counter pickup works without occupying any table
+        item = MenuItem.objects.filter(is_available=True).first()
+        cp_res = cl1.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "COUNTER_PICKUP",
+                "table_id": None,
+                "payment_method": "UPI",
+                "masked_details": "UPI (Test Mode)",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf1,
+        )
+        self.assertEqual(cp_res.status_code, 201)
+        tbl.refresh_from_db()
+        self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+
+class Phase18FThreePortalAuditTests(TestCase):
+    """Phase 18F: Unresolved payment table-close guard and LAN QR base URL configuration."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.cust_user = User.objects.create_user(
+            username="cust18f@bloomandbitecafe.in",
+            email="cust18f@bloomandbitecafe.in",
+            password="StrongPassword!123",
+        )
+        self.cust = Customer.objects.create(
+            user=self.cust_user,
+            customer_code="C-18F",
+            full_name="Cust 18F",
+            phone_no="9876501888",
+            address="Ahmedabad",
+        )
+        self.staff_user = User.objects.create_user(
+            username="staff18f@bloomandbitecafe.in",
+            email="staff18f@bloomandbitecafe.in",
+            password="StaffStrong!12345",
+        )
+        self.staff = StaffMember.objects.create(
+            user=self.staff_user,
+            staff_code="STF-18F",
+            full_name="Staff 18F",
+            phone_no="9876501899",
+            role=StaffMember.Role.WAITER,
+            is_active=True,
+        )
+
+    def test_prevent_closing_table_with_unresolved_payment_and_qr_lan_url(self):
+        from cafe.floor_state import activate_walkin_session
+        from cafe.models import MenuItem, Payment
+
+        tbl = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        sess, _ = activate_walkin_session(tbl.id, guest_count=2, assigned_by=self.staff_user, customer=self.cust)
+
+        c_cl = Client()
+        c_cl.force_login(self.cust_user)
+        c_cl.get(reverse("api_v1:auth_csrf"))
+        c_csrf = c_cl.cookies["csrftoken"].value
+
+        item = MenuItem.objects.filter(is_available=True).first()
+        ord_res = c_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": tbl.id,
+                "dining_session_id": sess.id,
+                "payment_method": "UPI",
+                "masked_details": "UPI (Test Mode)",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c_csrf,
+        )
+        self.assertEqual(ord_res.status_code, 201)
+        order_id = ord_res.json()["id"]
+
+        s_cl = Client()
+        s_cl.force_login(self.staff_user)
+        s_cl.get(reverse("api_v1:auth_csrf"))
+        s_csrf = s_cl.cookies["csrftoken"].value
+
+        # Attempting to release table while cash payment is still PENDING must fail with 409
+        blocked = s_cl.post(
+            reverse("api_v1:staff_table_release", args=[tbl.id]),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(blocked.status_code, 409)
+
+        # Mark payment PAID -> release succeeds cleanly
+        pay = Payment.objects.get(order_id=order_id)
+        pay.payment_status = Payment.Status.PAID
+        pay.save()
+        ok_rel = s_cl.post(
+            reverse("api_v1:staff_table_release", args=[tbl.id]),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(ok_rel.status_code, 200)
+        self.assertEqual(ok_rel.json()["floor_status"], CafeTable.FloorStatus.CLEANING)
+
+        # Default QR base URL is empty (uses localhost/origin); LAN override passes through cleanly
+        with override_settings(CAFE_QR_BASE_URL=""):
+            default_resp = s_cl.get(reverse("cafe:staff_portal"))
+            self.assertContains(default_resp, 'data-qr-base-url=""')
+        with override_settings(CAFE_QR_BASE_URL="http://192.168.1.2:8000"):
+            lan_resp = s_cl.get(reverse("cafe:staff_portal"))
+            self.assertContains(lan_resp, 'data-qr-base-url="http://192.168.1.2:8000"')

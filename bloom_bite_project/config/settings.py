@@ -59,6 +59,9 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
+# Optional LAN base URL for printed table QR codes (defaults to request origin / localhost when empty)
+CAFE_QR_BASE_URL = os.environ.get('CAFE_QR_BASE_URL', '').strip().rstrip('/')
+
 
 # Application definition
 
@@ -267,6 +270,7 @@ REST_FRAMEWORK = {
         'availability': os.environ.get('DRF_THROTTLE_AVAILABILITY', '60/min'),
         'password_reset': os.environ.get('DRF_THROTTLE_PASSWORD_RESET', '5/hour'),
         'otp_verify': os.environ.get('DRF_THROTTLE_OTP_VERIFY', '20/hour'),
+        'pin_verify': os.environ.get('DRF_THROTTLE_PIN_VERIFY', '10/min'),
     },
     'EXCEPTION_HANDLER': 'cafe.api.exceptions.custom_exception_handler',
 }

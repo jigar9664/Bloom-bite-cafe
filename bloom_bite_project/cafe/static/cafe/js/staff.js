@@ -286,7 +286,9 @@
                     actions += '<button type="button" class="bb_btn_secondary btn-sm" data-release-table="' + t.id + '">Release</button>';
                 }
             } else if (t.floor_status === "OCCUPIED" || t.floor_status === "DEPARTURE_REQUESTED") {
-                actions = '<button type="button" class="admin_action_btn" data-regen-pin="' + t.id + '">PIN</button>';
+                if (hasCap("seat")) {
+                    actions += '<button type="button" class="admin_action_btn" data-regen-qr="' + t.id + '">New QR</button>';
+                }
                 if (hasCap("transfer")) {
                     actions += '<button type="button" class="admin_action_btn" data-transfer-table="' + t.id + '" data-table-label="' + esc(t.table_label) + '" data-guests="' + (sess ? sess.guest_count : 1) + '">Move</button>';
                 }
@@ -516,11 +518,15 @@
         }).catch(function () {});
     }
 
-    function showPinModal(title, sub, pin) {
-        $("#staffPinTitle").text(title);
-        $("#staffPinSub").text(sub);
-        $("#staffPinValue").text(pin);
-        $("#staffPinOverlay").addClass("is-open");
+    function showSessionQrModal(tableLabel, capacity, session) {
+        if (!session || !session.session_qr_token) { return; }
+        activeQrLabel = (tableLabel || "session").replace(/\s+/g, "_").toLowerCase() + "_" + (session.session_code || "live").toLowerCase();
+        var qrUrl = getQrBaseOrigin() + "/menu/?session_qr=" + encodeURIComponent(session.session_qr_token);
+        $("#staffQrTitle").text((tableLabel || "Table") + " · Session QR");
+        $("#staffQrMeta").text((session.guest_count || capacity || 1) + " guest(s) · Scan on local Wi-Fi to order (no PIN required)");
+        $("#staffQrUrlText").text(qrUrl);
+        drawTableQrCanvas(document.getElementById("staffQrCanvas"), qrUrl);
+        $("#staffQrOverlay").addClass("is-open");
     }
 
     // Tab navigation (syncs desktop sidebar & mobile bottom nav)
@@ -575,7 +581,7 @@
             .then(function (res) {
                 lastFloorSig = "";
                 loadFloor();
-                showPinModal("Seated at " + res.table_label, res.session_code + " · " + guests + " guest(s)", res.dining_pin);
+                showSessionQrModal(res.table_label, res.table_capacity, res);
             })
             .catch(function (err) { showStaffToast(err.message); });
     });
@@ -610,7 +616,7 @@
             .then(function (res) {
                 lastFloorSig = "";
                 loadFloor();
-                showPinModal("Seated at " + res.table_label, res.session_code + " · " + guests + " guest(s)", res.dining_pin);
+                showSessionQrModal(res.table_label, res.table_capacity, res);
             })
             .catch(function (err) { showStaffToast(err.message); });
     });
@@ -664,16 +670,19 @@
             .then(function (res) {
                 lastFloorSig = "";
                 loadFloor();
-                showPinModal("Reservation Checked In · " + res.table_label, res.reservation_code + " · " + res.session_code, res.dining_pin);
+                showSessionQrModal(res.table_label, res.table_capacity, res);
             })
             .catch(function (err) { showStaffToast(err.message); });
     });
 
-    $(document).on("click", "[data-regen-pin]", function () {
-        var tid = $(this).attr("data-regen-pin");
-        api("POST", "/api/v1/staff/tables/" + tid + "/regenerate-pin/")
+    $(document).on("click", "[data-regen-qr]", function () {
+        var tid = $(this).attr("data-regen-qr");
+        api("POST", "/api/v1/staff/tables/" + tid + "/regenerate-qr/")
             .then(function (res) {
-                showPinModal("New PIN · " + res.table_label, res.session_code, res.dining_pin);
+                lastFloorSig = "";
+                loadFloor();
+                showSessionQrModal(res.table_label, res.table_capacity, res);
+                showStaffToast("Rotated session QR for " + res.table_label + ".");
             })
             .catch(function (err) { showStaffToast(err.message); });
     });
@@ -738,7 +747,7 @@
             .then(function (res) {
                 lastFloorSig = "";
                 loadFloor();
-                showPinModal("Waitlist Seated · " + res.session.table_label, res.waitlist_code, res.dining_pin);
+                showSessionQrModal(res.session.table_label, res.session.table_capacity, res.session);
             })
             .catch(function (err) { showStaffToast(err.message); });
     });
@@ -765,10 +774,14 @@
         var tid = Number($(this).attr("data-qr-table"));
         var tbl = currentFloorData && (currentFloorData.tables || []).find(function (x) { return x.id === tid; });
         if (!tbl) { return; }
-        activeQrLabel = tbl.table_label.replace(/\s+/g, "_").toLowerCase();
+        if (tbl.active_session && tbl.active_session.session_qr_token) {
+            showSessionQrModal(tbl.table_label, tbl.capacity, tbl.active_session);
+            return;
+        }
+        activeQrLabel = tbl.table_label.replace(/\s+/g, "_").toLowerCase() + "_id";
         var qrUrl = getQrBaseOrigin() + "/menu/?table_qr=" + encodeURIComponent(tbl.qr_token || "");
-        $("#staffQrTitle").text(tbl.table_label + " QR Code");
-        $("#staffQrMeta").text(tbl.capacity + " seats · Scan on local Wi-Fi to join table with PIN");
+        $("#staffQrTitle").text(tbl.table_label + " · Table ID QR");
+        $("#staffQrMeta").text(tbl.capacity + " seats · Identification only (seat guests to generate an ordering QR)");
         $("#staffQrUrlText").text(qrUrl);
         drawTableQrCanvas(document.getElementById("staffQrCanvas"), qrUrl);
         $("#staffQrOverlay").addClass("is-open");

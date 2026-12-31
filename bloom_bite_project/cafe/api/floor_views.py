@@ -26,10 +26,12 @@ from cafe.floor_state import (
     get_reservation_protection_minutes,
     get_upcoming_table_warnings,
     has_upcoming_booking_conflict,
+    join_session_via_qr_token,
     log_floor_activity,
     reconcile_expired_holds,
     recommend_smallest_fit_table,
     regenerate_session_pin,
+    regenerate_session_qr_token,
     release_customer_hold,
     release_table_to_cleaning,
     request_departure,
@@ -133,7 +135,7 @@ def _get_authorized_live_session(request, customer, session_id=None):
     return None
 
 
-def _serialize_session_summary(session: DiningSession, include_orders: bool = False, include_bill: bool = False) -> dict:
+def _serialize_session_summary(session: DiningSession, include_orders: bool = False, include_bill: bool = False, viewer_customer=None) -> dict:
     data = {
         "id": session.id,
         "session_code": session.session_code,
@@ -142,6 +144,7 @@ def _serialize_session_summary(session: DiningSession, include_orders: bool = Fa
         "table_capacity": session.table.capacity,
         "guest_count": session.guest_count,
         "status": session.status,
+        "session_qr_token": session.session_qr_token,
         "held_by_payment": session.held_by_payment,
         "hold_expires_at": session.hold_expires_at.isoformat() if session.hold_expires_at else None,
         "started_at": session.started_at.isoformat() if session.started_at else None,
@@ -173,11 +176,10 @@ def _serialize_session_summary(session: DiningSession, include_orders: bool = Fa
             "unpaid_amount": f"{unpaid_amount:.2f}",
         }
     if include_orders:
-        orders = (
-            session.orders.select_related("table")
-            .prefetch_related("items", "payments")
-            .order_by("-created_at")
-        )
+        orders = session.orders.select_related("table").prefetch_related("items", "payments")
+        if viewer_customer is not None:
+            orders = orders.filter(customer=viewer_customer)
+        orders = orders.order_by("-created_at")
         data["orders"] = [
             {
                 "id": o.id,
@@ -377,6 +379,59 @@ class CustomerFloorHoldReleaseView(APIView):
         return Response({"released": released}, status=status.HTTP_200_OK)
 
 
+class PublicTableIdentifyView(APIView):
+    """Identify a table from its permanent QR code (signage only; never grants session authorization)."""
+
+    permission_classes = [AllowAny]
+    http_method_names = ["get", "options"]
+
+    def get(self, request):
+        token = (request.query_params.get("table_qr") or "").strip()
+        if not token:
+            raise DRFValidationError({"table_qr": "table_qr query parameter is required."})
+        table = CafeTable.objects.filter(qr_token=token, is_active=True).first()
+        if not table:
+            return Response({"detail": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+        reconcile_expired_holds(table=table)
+        table.refresh_from_db()
+        return Response(
+            {
+                "id": table.id,
+                "table_label": table.table_label,
+                "capacity": table.capacity,
+                "floor_status": table.floor_status,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CustomerSessionJoinView(APIView):
+    """PIN-free dining session authorization via dynamic session QR token."""
+
+    permission_classes = [IsCustomer]
+    http_method_names = ["post", "options"]
+
+    def get_throttles(self):
+        return [PinVerifyRateThrottle()]
+
+    def post(self, request):
+        session_qr = (request.data.get("session_qr") or "").strip()
+        if not session_qr:
+            raise DRFValidationError({"session_qr": "Dynamic session_qr token is required."})
+
+        customer = request.user.customer_profile
+        try:
+            session = join_session_via_qr_token(session_qr=session_qr, customer=customer)
+        except PermissionError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        _authorize_session_in_cookie(request, session.id)
+        return Response(_serialize_session_summary(session, include_orders=True, viewer_customer=customer), status=status.HTTP_200_OK)
+
+
 class CustomerQrJoinView(APIView):
     """Verify table QR token + 6-digit HMAC PIN and authorize customer to the live session."""
 
@@ -402,7 +457,7 @@ class CustomerQrJoinView(APIView):
             return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
         _authorize_session_in_cookie(request, session.id)
-        return Response(_serialize_session_summary(session, include_orders=True), status=status.HTTP_200_OK)
+        return Response(_serialize_session_summary(session, include_orders=True, viewer_customer=customer), status=status.HTTP_200_OK)
 
 
 class CustomerMyTableView(APIView):
@@ -426,7 +481,7 @@ class CustomerMyTableView(APIView):
         return Response(
             {
                 "active": True,
-                "session": _serialize_session_summary(session, include_orders=True),
+                "session": _serialize_session_summary(session, include_orders=True, viewer_customer=customer),
                 "service_requests": reqs,
             },
             status=status.HTTP_200_OK,
@@ -784,6 +839,22 @@ class StaffTableSeatView(APIView):
         data = _serialize_session_summary(session)
         data["dining_pin"] = raw_pin
         return Response(data, status=status.HTTP_201_CREATED)
+
+
+class StaffTableRegenerateQrView(APIView):
+    """Rotate the dynamic session QR token for a live table session (invalidates prior QR)."""
+
+    permission_classes = [IsCafeStaff]
+    http_method_names = ["post", "options"]
+
+    def post(self, request, pk):
+        _require_staff_capability(request, "seat")
+        try:
+            session = regenerate_session_qr_token(table_id=pk, staff_user=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, "messages") and exc.messages else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_404_NOT_FOUND)
+        return Response(_serialize_session_summary(session), status=status.HTTP_200_OK)
 
 
 class StaffTableRegeneratePinView(APIView):

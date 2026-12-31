@@ -1,12 +1,13 @@
 # 5. Testing, QA & Performance Verification
 
-## 14. Automated Test Suite (66/66 Passing)
+## 14. Automated Test Suite (68/68 Passing)
 
 Executed via `python manage.py test cafe --noinput` against isolated MySQL
-`test_bloom_bite` (`Ran 66 tests — OK`), covering all Phase 1–18F security,
-concurrency, email OTP, queue leasing, smart floor management, QR/PIN join,
-unpaid cash completion guard, and unresolved online payment table-close guard
-scenarios.
+`test_bloom_bite` (`Ran 68 tests — OK`), covering all Phase 1–19F security,
+concurrency, email OTP, queue leasing, smart floor management, PIN-free dynamic
+session QR authorization, shared-session order privacy, `Referrer-Policy` header,
+role-based permissions, table transfers, automatic waitlist offers, unpaid cash
+& online payment table-close guards, and supervisor exception overrides.
 
 | Test Class                                   | Count | Key Verified Scenarios                                                                                                                                      |
 | :------------------------------------------- | :---- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |

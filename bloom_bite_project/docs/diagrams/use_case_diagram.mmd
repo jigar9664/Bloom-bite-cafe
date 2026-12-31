@@ -1,6 +1,7 @@
 flowchart LR
     Guest(["Walk-in / Guest"])
     Cust(["Authenticated Customer"])
+    Staff(["Floor Staff (Host/Waiter/Runner/Supervisor)"])
     Adm(["Cafe Administrator"])
     Rzp(["Razorpay Test Mode Gateway"])
 
@@ -14,7 +15,7 @@ flowchart LR
     subgraph CustomerFlows["Authenticated Customer Flows"]
         UC5["Manage In-Cafe Cart"]
         UC6["Apply Promotional Coupon"]
-        UC7["Place Dine-In / Counter Order"]
+        UC7["Place Dine-In / Counter    Order"]
         UC8["Pay via Razorpay Test Mode / Cash"]
         UC9["Book Table Reservation / Event"]
         UC10["Cancel Booking (2h / 24h Notice)"]

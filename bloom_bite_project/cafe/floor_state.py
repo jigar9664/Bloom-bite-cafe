@@ -617,6 +617,84 @@ def transfer_table_session(from_table_id: int, to_table_id: int, staff_user):
 
 
 @transaction.atomic
+def regenerate_session_qr_token(table_id: int, staff_user=None):
+    """Rotate the dynamic session QR token for a live table session (invalidates prior session QR)."""
+    locked_table = CafeTable.objects.select_for_update().get(pk=table_id)
+    session = DiningSession.objects.select_for_update().filter(
+        table=locked_table,
+        status__in=DiningSession.LIVE_STATUSES,
+    ).first()
+    if not session:
+        raise ValidationError(f"No live dining session exists for {locked_table.table_label}.")
+    session.session_qr_token = secrets.token_urlsafe(24)
+    session.save(update_fields=["session_qr_token"])
+    if staff_user:
+        log_floor_activity(
+            locked_table,
+            "QR_ROTATED",
+            f"Rotated dynamic session QR for {locked_table.table_label} ({session.session_code}).",
+            dining_session=session,
+            actor=staff_user,
+        )
+    return session
+
+
+@transaction.atomic
+def join_session_via_qr_token(session_qr: str, customer=None):
+    """Verify dynamic session QR token (PIN-free) and authorize customer to the live DiningSession."""
+    token = (session_qr or "").strip()
+    if not token:
+        raise ValidationError("Missing dining session QR token.")
+
+    session = (
+        DiningSession.objects.select_for_update()
+        .select_related("table")
+        .filter(session_qr_token=token, status__in=DiningSession.LIVE_STATUSES)
+        .first()
+    )
+    if not session:
+        raise ValidationError("This dining session QR code is invalid or has expired.")
+
+    table = CafeTable.objects.select_for_update().get(pk=session.table_id)
+    reconcile_expired_holds(table=table)
+    session.refresh_from_db()
+    if session.status not in DiningSession.LIVE_STATUSES:
+        raise ValidationError("This dining session has expired.")
+
+    if session.status == DiningSession.Status.HOLD:
+        if session.customer_id is not None and (customer is None or session.customer_id != customer.id):
+            raise PermissionError("This table is currently held by another customer.")
+        session.status = DiningSession.Status.ACTIVE
+        session.hold_expires_at = None
+        session.held_by_payment = False
+        session.checked_in_at = session.checked_in_at or timezone.now()
+        if customer is not None and session.customer is None:
+            session.customer = customer
+        session.save()
+        table.floor_status = CafeTable.FloorStatus.OCCUPIED
+        table.save(update_fields=["floor_status"])
+        log_floor_activity(
+            table,
+            "CHECKED_IN",
+            f"Customer checked in via session QR ({session.session_code}).",
+            dining_session=session,
+            actor=customer.user if customer else None,
+        )
+    else:
+        if customer is not None and session.customer is None:
+            session.customer = customer
+            session.save(update_fields=["customer"])
+        log_floor_activity(
+            table,
+            "SESSION_JOINED",
+            f"Customer joined {table.table_label} via session QR ({session.session_code}).",
+            dining_session=session,
+            actor=customer.user if customer else None,
+        )
+    return session
+
+
+@transaction.atomic
 def regenerate_session_pin(table_id: int):
     """Securely regenerate a 6-digit HMAC PIN for a live table session, returning plaintext once."""
     locked_table = CafeTable.objects.select_for_update().get(pk=table_id)

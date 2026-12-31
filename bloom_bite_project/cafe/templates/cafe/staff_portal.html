@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png" />
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=33" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=34" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}" rel="stylesheet" />
 </head>
 <body class="staff_portal_body admin_shell_body">
@@ -239,9 +239,10 @@
     </div>
   </div>
 
+  <div id="staffBootConfig" class="d-none" data-qr-base-url="{{ qr_base_url|default:'' }}"></div>
   <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
   <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
   <script src="{% static 'cafe/js/qrcode.min.js' %}?v=1"></script>
-  <script src="{% static 'cafe/js/staff.js' %}?v=3"></script>
+  <script src="{% static 'cafe/js/staff.js' %}?v=4"></script>
 </body>
 </html>

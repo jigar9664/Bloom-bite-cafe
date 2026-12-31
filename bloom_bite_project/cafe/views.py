@@ -24,14 +24,14 @@ def _render_cafe_admin(request, template_name):
     return render(request, template_name)
 
 
-def _render_cafe_staff(request, template_name):
+def _render_cafe_staff(request, template_name, context=None):
     """Require an authenticated active floor staff member or CafeAdmin for /staff/ pages."""
     if not request.user.is_authenticated:
         login_url = reverse("cafe:staff_login")
         return redirect(f"{login_url}?next={request.path}")
     if not _is_active_cafe_staff(request):
         raise PermissionDenied("Active cafe floor staff access is required.")
-    return render(request, template_name)
+    return render(request, template_name, context or {})
 
 
 def home(request):
@@ -121,4 +121,8 @@ def staff_login(request):
 
 
 def staff_portal(request):
-    return _render_cafe_staff(request, "cafe/staff_portal.html")
+    return _render_cafe_staff(
+        request,
+        "cafe/staff_portal.html",
+        {"qr_base_url": getattr(settings, "CAFE_QR_BASE_URL", "")},
+    )

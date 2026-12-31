@@ -4,7 +4,7 @@
 - **Establishment Name:** Bloom & Bite Café
 - **Location:** Khokhra, Maninagar, Ahmedabad – 380008, Gujarat, India
 - **Operating Hours:** Everyday, 8:00 AM – 10:30 PM (`Asia/Kolkata` / IST)
-- **Seating Capacity:** 6 dine-in tables (capacities: `2, 2, 4, 4, 6, 8`; total capacity `26` guests)
+- **Seating Capacity:** 16 dine-in tables (total capacity `40` guests across `T1`–`T16`)
 - **Project Title:** Bloom & Bite Café Management Web Application
 - **Service Model:** Strictly **in-cafe dine-in and counter pickup only** (no home delivery), with prices exclusively in Indian Rupees (`₹` / `INR`).
 

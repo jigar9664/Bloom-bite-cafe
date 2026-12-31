@@ -59,6 +59,9 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
+# Optional LAN base URL for printed table QR codes (defaults to request origin / localhost when empty)
+CAFE_QR_BASE_URL = os.environ.get('CAFE_QR_BASE_URL', '').strip().rstrip('/')
+
 
 # Application definition
 

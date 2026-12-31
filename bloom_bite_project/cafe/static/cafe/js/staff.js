@@ -528,12 +528,17 @@
     });
 
     var activeQrLabel = "table";
+    function getQrBaseOrigin() {
+        var cfg = document.getElementById("staffBootConfig");
+        var customOrigin = cfg ? $.trim(cfg.getAttribute("data-qr-base-url") || "") : "";
+        return (customOrigin || window.location.origin).replace(/\/+$/, "");
+    }
     $(document).on("click", "[data-qr-table]", function () {
         var tid = Number($(this).attr("data-qr-table"));
         var tbl = currentFloorData && (currentFloorData.tables || []).find(function (x) { return x.id === tid; });
         if (!tbl) { return; }
         activeQrLabel = tbl.table_label.replace(/\s+/g, "_").toLowerCase();
-        var qrUrl = window.location.origin + "/menu/?table_qr=" + encodeURIComponent(tbl.qr_token || "");
+        var qrUrl = getQrBaseOrigin() + "/menu/?table_qr=" + encodeURIComponent(tbl.qr_token || "");
         $("#staffQrTitle").text(tbl.table_label + " QR Code");
         $("#staffQrMeta").text(tbl.capacity + " seats · Scan on local Wi-Fi to join table with PIN");
         $("#staffQrUrlText").text(qrUrl);

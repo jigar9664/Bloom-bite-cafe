@@ -309,6 +309,23 @@ def release_table_to_cleaning(session_id: int, staff_user):
     _validate_session_transition(session, DiningSession.Status.CLOSED)
     _validate_table_transition(locked_table, CafeTable.FloorStatus.CLEANING)
 
+    # Prevent closing a table that still has an unresolved online (non-cash) payment on a non-cancelled order
+    unresolved = (
+        Payment.objects.filter(
+            order__dining_session=session,
+            payment_status__in=(Payment.Status.PENDING, Payment.Status.FAILED),
+            order__total_amount__gt=0,
+        )
+        .exclude(order__order_status=Order.Status.CANCELLED)
+        .exclude(payment_method=Payment.Method.CASH)
+        .select_related("order")
+        .first()
+    )
+    if unresolved:
+        raise ValidationError(
+            f"Cannot close {locked_table.table_label}: order {unresolved.order.order_number} has an unresolved online payment."
+        )
+
     now = timezone.now()
     session.status = DiningSession.Status.CLOSED
     session.closed_at = now

@@ -4038,6 +4038,8 @@ class Phase18BFloorModelsAndStaffRoleTests(TransactionTestCase):
     """Phase 18B: Floor models, constraints, role isolation, PIN hashing, holds, and concurrency."""
 
     def setUp(self):
+        from cafe.models import StaffMember
+
         call_command("seed_cafe_data")
 
     def test_staff_role_isolation_and_create_cafe_staff_command(self):
@@ -4303,6 +4305,8 @@ class Phase18CFloorApiAndConcurrencyTests(TransactionTestCase):
     """Phase 18C: Staff auth, floor APIs, QR/PIN join, multi-order sessions, waitlist, and late Razorpay."""
 
     def setUp(self):
+        from cafe.models import StaffMember
+
         call_command("seed_cafe_data")
 
     def _csrf(self, cl):
@@ -4659,6 +4663,8 @@ class Phase18DStaffPortalAndAdminStaffTests(TestCase):
     """Phase 18D: Staff portal routes, admin-only staff CRUD, smart seat, and staff notifications."""
 
     def setUp(self):
+        from cafe.models import StaffMember
+
         call_command("seed_cafe_data")
 
     def _csrf(self, cl):
@@ -4770,6 +4776,8 @@ class Phase18ECustomerCheckoutQrMyTableTests(TestCase):
     """Phase 18E: Customer hold release, ownership, and counter pickup regression tests."""
 
     def setUp(self):
+        from cafe.models import StaffMember
+
         call_command("seed_cafe_data")
         User = get_user_model()
         self.c1_user = User.objects.create_user(username="cust18e1@bloomandbitecafe.in", email="cust18e1@bloomandbitecafe.in", password="StrongPassword!123")
@@ -4828,8 +4836,8 @@ class Phase18ECustomerCheckoutQrMyTableTests(TestCase):
             data={
                 "service_type": "COUNTER_PICKUP",
                 "table_id": None,
-                "payment_method": "CASH",
-                "masked_details": "Cash at Counter",
+                "payment_method": "UPI",
+                "masked_details": "UPI (Test Mode)",
                 "direct_item": {"menu_item_id": item.id, "quantity": 1},
             },
             content_type="application/json",
@@ -4838,3 +4846,100 @@ class Phase18ECustomerCheckoutQrMyTableTests(TestCase):
         self.assertEqual(cp_res.status_code, 201)
         tbl.refresh_from_db()
         self.assertEqual(tbl.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+
+class Phase18FThreePortalAuditTests(TestCase):
+    """Phase 18F: Unresolved payment table-close guard and LAN QR base URL configuration."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.cust_user = User.objects.create_user(
+            username="cust18f@bloomandbitecafe.in",
+            email="cust18f@bloomandbitecafe.in",
+            password="StrongPassword!123",
+        )
+        self.cust = Customer.objects.create(
+            user=self.cust_user,
+            customer_code="C-18F",
+            full_name="Cust 18F",
+            phone_no="9876501888",
+            address="Ahmedabad",
+        )
+        self.staff_user = User.objects.create_user(
+            username="staff18f@bloomandbitecafe.in",
+            email="staff18f@bloomandbitecafe.in",
+            password="StaffStrong!12345",
+        )
+        self.staff = StaffMember.objects.create(
+            user=self.staff_user,
+            staff_code="STF-18F",
+            full_name="Staff 18F",
+            phone_no="9876501899",
+            role=StaffMember.Role.WAITER,
+            is_active=True,
+        )
+
+    def test_prevent_closing_table_with_unresolved_payment_and_qr_lan_url(self):
+        from cafe.floor_state import activate_walkin_session
+        from cafe.models import MenuItem, Payment
+
+        tbl = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        sess, _ = activate_walkin_session(tbl.id, guest_count=2, assigned_by=self.staff_user, customer=self.cust)
+
+        c_cl = Client()
+        c_cl.force_login(self.cust_user)
+        c_cl.get(reverse("api_v1:auth_csrf"))
+        c_csrf = c_cl.cookies["csrftoken"].value
+
+        item = MenuItem.objects.filter(is_available=True).first()
+        ord_res = c_cl.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": tbl.id,
+                "dining_session_id": sess.id,
+                "payment_method": "UPI",
+                "masked_details": "UPI (Test Mode)",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c_csrf,
+        )
+        self.assertEqual(ord_res.status_code, 201)
+        order_id = ord_res.json()["id"]
+
+        s_cl = Client()
+        s_cl.force_login(self.staff_user)
+        s_cl.get(reverse("api_v1:auth_csrf"))
+        s_csrf = s_cl.cookies["csrftoken"].value
+
+        # Attempting to release table while cash payment is still PENDING must fail with 409
+        blocked = s_cl.post(
+            reverse("api_v1:staff_table_release", args=[tbl.id]),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(blocked.status_code, 409)
+
+        # Mark payment PAID -> release succeeds cleanly
+        pay = Payment.objects.get(order_id=order_id)
+        pay.payment_status = Payment.Status.PAID
+        pay.save()
+        ok_rel = s_cl.post(
+            reverse("api_v1:staff_table_release", args=[tbl.id]),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(ok_rel.status_code, 200)
+        self.assertEqual(ok_rel.json()["floor_status"], CafeTable.FloorStatus.CLEANING)
+
+        # Default QR base URL is empty (uses localhost/origin); LAN override passes through cleanly
+        with override_settings(CAFE_QR_BASE_URL=""):
+            default_resp = s_cl.get(reverse("cafe:staff_portal"))
+            self.assertContains(default_resp, 'data-qr-base-url=""')
+        with override_settings(CAFE_QR_BASE_URL="http://192.168.1.2:8000"):
+            lan_resp = s_cl.get(reverse("cafe:staff_portal"))
+            self.assertContains(lan_resp, 'data-qr-base-url="http://192.168.1.2:8000"')

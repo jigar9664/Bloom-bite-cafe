@@ -4129,3 +4129,27 @@ tr.is-long-wait {
     width: 100%;
   }
 }
+
+
+@media (max-width: 575.98px) {
+  .admin_shell_body {
+    overflow-x: clip;
+  }
+
+  .admin_topbar {
+    height: auto;
+    min-height: 58px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .admin_topbar_right {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .admin_demo_pill {
+    display: none;
+  }
+}

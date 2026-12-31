@@ -138,7 +138,7 @@
     }
     syncSoundBtn();
 
-    function playChime() {
+    function playChime(kind) {
         if (!soundEnabled) { return; }
         try {
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -148,9 +148,14 @@
             var now = ctx.currentTime;
             var osc = ctx.createOscillator();
             var gain = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(880, now);
-            osc.frequency.setValueAtTime(1046.5, now + 0.09);
+            osc.type = kind === "request" ? "triangle" : "sine";
+            if (kind === "request") {
+                osc.frequency.setValueAtTime(660, now);
+                osc.frequency.setValueAtTime(880, now + 0.11);
+            } else {
+                osc.frequency.setValueAtTime(880, now);
+                osc.frequency.setValueAtTime(1046.5, now + 0.09);
+            }
             gain.gain.setValueAtTime(0.06, now);
             gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
             osc.connect(gain);
@@ -158,6 +163,24 @@
             osc.start(now);
             osc.stop(now + 0.29);
         } catch (e) {}
+    }
+
+    var failedPolls = 0;
+    function setConnectionState(state) {
+        var $pill = $("#staffConnPill");
+        var $txt = $("#staffConnText");
+        if (!$pill.length) { return; }
+        $pill.removeClass("is-reconnecting is-disconnected");
+        if (state === "live") {
+            failedPolls = 0;
+            $txt.text("Live");
+        } else if (state === "reconnecting") {
+            $pill.addClass("is-reconnecting");
+            $txt.text("Reconnecting...");
+        } else {
+            $pill.addClass("is-disconnected");
+            $txt.text("Disconnected");
+        }
     }
 
     function formatElapsed(iso) {
@@ -181,9 +204,22 @@
     }
 
     var currentFloorData = null;
+    var activeFloorFilter = "ALL";
+    var staffCaps = {};
+
+    function hasCap(cap) {
+        return !!(staffCaps[cap]);
+    }
 
     function renderFloorData(data) {
         currentFloorData = data;
+        var hadCaps = Object.keys(staffCaps).length > 0;
+        staffCaps = {};
+        (data.capabilities || []).forEach(function (c) { staffCaps[c] = true; });
+        if (!hadCaps && Object.keys(staffCaps).length > 0) {
+            lastOrdersSig = "";
+            loadOrders();
+        }
         var tables = data.tables || [];
         var avail = 0, occ = 0, held = 0, clean = 0;
         tables.forEach(function (t) {
@@ -196,6 +232,7 @@
         $("#kpiOccupied").text(occ);
         $("#kpiHeld").text(held);
         $("#kpiCleaning").text(clean);
+        $("#staffSmartSeatBtn").prop("disabled", !hasCap("seat"));
 
         var alerts = data.conflict_alerts || [];
         if (alerts.length) {
@@ -209,29 +246,55 @@
             $("#staffConflictBanner").prop("hidden", true).empty();
         }
 
-        // 16-Table Floor Grid
-        $("#staffFloorGrid").html(tables.map(function (t) {
-            var meta = statusMeta(t.floor_status);
+        // Quick-filtered 16-Table Floor Grid
+        var filteredTables = tables.filter(function (t) {
+            if (activeFloorFilter === "ALL") { return true; }
+            if (activeFloorFilter === "RESERVED") {
+                return t.floor_status === "RESERVED" || !!t.upcoming_warning;
+            }
+            return t.floor_status === activeFloorFilter;
+        });
+
+        $("#staffFloorGrid").html(filteredTables.length ? filteredTables.map(function (t) {
+            var displayStatus = (t.floor_status === "AVAILABLE" && t.upcoming_warning) ? "RESERVED" : t.floor_status;
+            var meta = statusMeta(displayStatus);
             var shortCode = t.table_label.replace("Table ", "T");
             var sess = t.active_session;
-            var timerHtml = sess && sess.started_at
-                ? '<div class="staff_table_timer" data-started-at="' + esc(sess.started_at) + '"><i class="fa fa-clock-o" aria-hidden="true"></i> ' + formatElapsed(sess.started_at) + '</div>'
-                : '';
-            var conflictHtml = t.has_upcoming_conflict
-                ? '<span class="staff_conflict_tag">Booking Soon</span>'
+            var occupiedSince = sess && (sess.checked_in_at || (sess.status !== "HOLD" ? sess.started_at : null));
+            var timerHtml = occupiedSince
+                ? '<div class="staff_table_timer" data-started-at="' + esc(occupiedSince) + '"><i class="fa fa-clock-o" aria-hidden="true"></i> ' + formatElapsed(occupiedSince) + '</div>'
+                : (sess && sess.status === "HOLD"
+                    ? '<div class="staff_table_cap">' + (sess.held_by_payment ? 'Paid · Awaiting arrival' : '5m checkout hold') + '</div>'
+                    : '');
+            var conflictHtml = t.upcoming_warning
+                ? '<span class="staff_conflict_tag">Res ' + esc(t.upcoming_warning.start_time) + ' (' + esc(t.upcoming_warning.guest_count) + 'p)</span>'
+                : (t.has_upcoming_conflict ? '<span class="staff_conflict_tag">Booking Soon</span>' : '');
+            var billHtml = (sess && sess.bill_summary && sess.bill_summary.order_count > 0)
+                ? '<div class="staff_table_bill">' + sess.bill_summary.order_count + ' ord · ₹' + esc(sess.bill_summary.total_amount) + (Number(sess.bill_summary.unpaid_amount) > 0 ? ' <span class="text-danger">(Due ₹' + esc(sess.bill_summary.unpaid_amount) + ')</span>' : ' <span class="text-success">(Paid)</span>') + '</div>'
                 : '';
 
             var actions = "";
             if (t.floor_status === "AVAILABLE" || t.floor_status === "RESERVED") {
-                actions = '<button type="button" class="bb_btn_primary btn-sm" data-seat-table="' + t.id + '" data-table-cap="' + t.capacity + '">Seat</button>';
-            } else if (t.floor_status === "OCCUPIED" || t.floor_status === "DEPARTURE_REQUESTED") {
-                actions = '' +
-                    '<button type="button" class="admin_action_btn" data-regen-pin="' + t.id + '">New PIN</button>' +
-                    '<button type="button" class="bb_btn_secondary btn-sm" data-release-table="' + t.id + '">Release</button>';
-            } else if (t.floor_status === "CLEANING") {
-                actions = '<button type="button" class="bb_btn_primary btn-sm" data-clean-table="' + t.id + '">Mark Clean</button>';
+                if (hasCap("seat")) {
+                    actions = '<button type="button" class="bb_btn_primary btn-sm" data-seat-table="' + t.id + '" data-table-cap="' + t.capacity + '" data-table-label="' + esc(t.table_label) + '">Seat</button>';
+                }
             } else if (t.floor_status === "HELD") {
-                actions = '<span class="text-muted" style="font-size:11.5px;">5m checkout hold</span>';
+                if (hasCap("check_in")) {
+                    actions += '<button type="button" class="bb_btn_primary btn-sm" data-checkin-table="' + t.id + '">Check In</button>';
+                }
+                if (hasCap("seat")) {
+                    actions += '<button type="button" class="bb_btn_secondary btn-sm" data-release-table="' + t.id + '">Release</button>';
+                }
+            } else if (t.floor_status === "OCCUPIED" || t.floor_status === "DEPARTURE_REQUESTED") {
+                actions = '<button type="button" class="admin_action_btn" data-regen-pin="' + t.id + '">PIN</button>';
+                if (hasCap("transfer")) {
+                    actions += '<button type="button" class="admin_action_btn" data-transfer-table="' + t.id + '" data-table-label="' + esc(t.table_label) + '" data-guests="' + (sess ? sess.guest_count : 1) + '">Move</button>';
+                }
+                if (hasCap("seat") || hasCap("exception")) {
+                    actions += '<button type="button" class="bb_btn_secondary btn-sm" data-release-table="' + t.id + '">Release</button>';
+                }
+            } else if (t.floor_status === "CLEANING" && hasCap("clean")) {
+                actions = '<button type="button" class="bb_btn_primary btn-sm" data-clean-table="' + t.id + '">Mark Clean</button>';
             }
 
             return '' +
@@ -240,15 +303,16 @@
                 '    <strong>' + esc(shortCode) + '</strong>' +
                 '    <span class="staff_status_pill">' + esc(meta.label) + '</span>' +
                 '  </div>' +
-                '  <div class="staff_table_cap">' + esc(t.capacity) + ' seats</div>' +
+                '  <div class="staff_table_cap">' + (sess ? esc(sess.guest_count) + '/' : '') + esc(t.capacity) + ' seats</div>' +
                 conflictHtml +
                 timerHtml +
+                billHtml +
                 '  <div class="staff_table_actions">' +
                 actions +
                 '    <button type="button" class="admin_action_btn" data-qr-table="' + t.id + '" title="Table QR"><i class="fa fa-qrcode" aria-hidden="true"></i></button>' +
                 '  </div>' +
                 '</article>';
-        }).join(""));
+        }).join("") : '<div class="text-muted py-4 text-center">No tables match this filter.</div>');
 
         // Cleaning Queue
         var cleaningTables = tables.filter(function (t) { return t.floor_status === "CLEANING"; });
@@ -258,34 +322,71 @@
                     return '' +
                         '<div class="staff_queue_row">' +
                         '  <div><strong>' + esc(t.table_label) + '</strong> <span class="text-muted">(' + t.capacity + ' seats)</span></div>' +
-                        '  <button type="button" class="bb_btn_primary btn-sm" data-clean-table="' + t.id + '">Mark Clean</button>' +
+                        (hasCap("clean") ? '  <button type="button" class="bb_btn_primary btn-sm" data-clean-table="' + t.id + '">Mark Clean</button>' : '') +
                         '</div>';
                 }).join("")
                 : '<span class="text-muted" style="font-size:13px;">No tables currently need cleaning.</span>'
         );
 
-        // Service Requests
+        // Today's Reservations (Check-In)
+        var reservations = data.upcoming_reservations || [];
+        $("#staffReservationsList").html(
+            reservations.length
+                ? reservations.map(function (r) {
+                    return '' +
+                        '<div class="staff_queue_row">' +
+                        '  <div>' +
+                        '    <strong>' + esc(r.reservation_code) + ' · ' + esc(r.customer_name) + ' (' + r.guest_count + 'p)</strong>' +
+                        '    <div class="text-muted" style="font-size:12.5px;">' + esc(r.table_label || "Auto-fit") + ' &middot; ' + esc(r.start_time) + '–' + esc(r.end_time) + ' &middot; ' + esc(r.status) + '</div>' +
+                        '  </div>' +
+                        (hasCap("reservations") ? '  <button type="button" class="bb_btn_primary btn-sm" data-checkin-res="' + r.id + '">Check In</button>' : '') +
+                        '</div>';
+                }).join("")
+                : '<span class="text-muted" style="font-size:13px;">No pending reservations for today.</span>'
+        );
+
+        // Recent Floor Activity History
+        var activity = data.recent_activity || [];
+        $("#staffActivityList").html(
+            activity.length
+                ? activity.slice(0, 12).map(function (a) {
+                    return '' +
+                        '<div class="staff_queue_row">' +
+                        '  <div>' +
+                        '    <strong>' + esc(a.table_label) + ' · ' + esc(a.action) + '</strong>' +
+                        '    <div class="text-muted" style="font-size:12px;">' + esc(a.summary) + ' &middot; ' + esc(a.actor) + '</div>' +
+                        '  </div>' +
+                        '  <span class="text-muted" style="font-size:11.5px;">' + formatElapsed(a.created_at) + ' ago</span>' +
+                        '</div>';
+                }).join("")
+                : '<span class="text-muted" style="font-size:13px;">No recent activity yet.</span>'
+        );
+
+        // Service Requests (New -> Accepted -> Resolved)
         var reqs = data.service_requests || [];
         $("#navRequestsCount").text(reqs.length).prop("hidden", reqs.length === 0);
         $("#staffRequestsList").html(
             reqs.length
                 ? reqs.map(function (r) {
+                    var statusText = r.status === "ACKNOWLEDGED" && r.handled_by_name
+                        ? ("Accepted by " + r.handled_by_name)
+                        : r.status;
                     return '' +
                         '<div class="staff_queue_row">' +
                         '  <div>' +
                         '    <strong>' + esc(r.table__table_label) + ' — ' + esc(r.request_type) + '</strong>' +
-                        '    <div class="text-muted" style="font-size:12.5px;">' + esc(r.note || r.dining_session__session_code) + ' &middot; ' + esc(r.status) + '</div>' +
+                        '    <div class="text-muted" style="font-size:12.5px;">' + esc(r.note || r.dining_session__session_code) + ' &middot; <strong>' + esc(statusText) + '</strong></div>' +
                         '  </div>' +
                         '  <div class="d-flex" style="gap:6px;">' +
-                        (r.status === "OPEN" ? '<button type="button" class="admin_action_btn" data-ack-req="' + r.id + '">Ack</button>' : '') +
-                        '    <button type="button" class="bb_btn_primary btn-sm" data-resolve-req="' + r.id + '">Resolve</button>' +
+                        (r.status === "OPEN" && hasCap("requests") ? '<button type="button" class="admin_action_btn" data-ack-req="' + r.id + '">Accept</button>' : '') +
+                        (hasCap("requests") ? '    <button type="button" class="bb_btn_primary btn-sm" data-resolve-req="' + r.id + '">Resolve</button>' : '') +
                         '  </div>' +
                         '</div>';
                 }).join("")
                 : '<span class="text-muted" style="font-size:13px;">No open service requests.</span>'
         );
 
-        // Waitlist with suitable available table recommendations
+        // Waitlist with automatic 5-minute offer status & suggested table
         var wl = data.waitlist || [];
         $("#navWaitlistCount").text(wl.length).prop("hidden", wl.length === 0);
         $("#staffWaitlistList").html(
@@ -294,16 +395,19 @@
                     var eligible = tables.filter(function (t) {
                         return t.floor_status === "AVAILABLE" && t.capacity >= w.party_size && !t.has_upcoming_conflict;
                     });
-                    var recTxt = eligible.length
-                        ? ("Suggested: " + eligible[0].table_label + " (" + eligible[0].capacity + "p)")
-                        : "No matching free table yet";
+                    var recTxt = w.status === "NOTIFIED" && w.assigned_table__table_label
+                        ? ("Offered: " + w.assigned_table__table_label + " (5m window)")
+                        : (eligible.length
+                            ? ("Suggested: " + eligible[0].table_label + " (" + eligible[0].capacity + "p)")
+                            : "Waiting for suitable table");
+                    var canSeat = hasCap("waitlist") && (eligible.length > 0 || w.assigned_table_id);
                     return '' +
                         '<div class="staff_queue_row">' +
                         '  <div>' +
                         '    <strong>' + esc(w.guest_name) + ' (' + esc(w.party_size) + 'p)</strong>' +
                         '    <div class="text-muted" style="font-size:12.5px;">' + esc(w.waitlist_code) + ' &middot; ' + esc(w.phone_no) + ' &middot; ' + esc(recTxt) + '</div>' +
                         '  </div>' +
-                        '  <button type="button" class="bb_btn_primary btn-sm" data-seat-wl="' + w.id + '" ' + (eligible.length ? '' : 'disabled') + '>Seat Now</button>' +
+                        '  <button type="button" class="bb_btn_primary btn-sm" data-seat-wl="' + w.id + '" ' + (canSeat ? '' : 'disabled') + '>Seat Now</button>' +
                         '</div>';
                 }).join("")
                 : '<span class="text-muted" style="font-size:13px;">No guests on the waiting list.</span>'
@@ -312,12 +416,43 @@
 
     function loadFloor() {
         return api("GET", "/api/v1/staff/floor/").then(function (data) {
+            setConnectionState("live");
             var sig = JSON.stringify(data);
             if (sig !== lastFloorSig) {
                 lastFloorSig = sig;
                 renderFloorData(data);
             }
-        }).catch(function () {});
+        }).catch(function () {
+            failedPolls++;
+            setConnectionState(failedPolls >= 3 ? "disconnected" : "reconnecting");
+        });
+    }
+
+    function renderOrderCard(o) {
+        var mins = Math.max(0, Math.floor((Date.now() - new Date(o.created_at).getTime()) / 60000));
+        var isDelayed = o.order_status === "PREPARING" && mins >= 12;
+        var summary = (o.items || []).map(function (it) { return it.quantity + "× " + it.name; }).join(", ");
+        var typeBadge = o.service_type === "DINE_IN"
+            ? '<span class="staff_status_pill">Dine-In</span>'
+            : '<span class="staff_status_pill is-held">Counter Pickup</span>';
+        var payBadge = o.is_paid
+            ? '<span class="text-success" style="font-size:12px;font-weight:600;">Paid</span>'
+            : '<span class="text-warning" style="font-size:12px;font-weight:600;">' + esc(o.payment_method) + ' Pending</span>';
+        var delayBadge = isDelayed ? ' <span class="text-danger" style="font-size:12px;font-weight:700;">Long waiting</span>' : '';
+        var nextBtn = "";
+        if (hasCap("orders")) {
+            nextBtn = o.order_status === "PREPARING"
+                ? '<button type="button" class="bb_btn_primary btn-sm" data-staff-order="' + o.id + '" data-next="READY">Mark Ready</button>'
+                : '<button type="button" class="bb_btn_secondary btn-sm" data-staff-order="' + o.id + '" data-next="COMPLETED">Mark Served</button>';
+        }
+        return '' +
+            '<div class="staff_queue_row' + (isDelayed ? ' is-delayed' : '') + '">' +
+            '  <div>' +
+            '    <strong>' + esc(o.order_number) + ' &middot; ' + esc(o.table_label) + '</strong> ' + typeBadge + delayBadge +
+            '    <div class="text-muted" style="font-size:12.5px;">' + esc(summary) + ' &middot; ' + mins + 'm ago &middot; ' + payBadge + '</div>' +
+            '  </div>' +
+            nextBtn +
+            '</div>';
     }
 
     function loadOrders() {
@@ -326,24 +461,18 @@
             if (sig === lastOrdersSig) { return; }
             lastOrdersSig = sig;
             $("#navOrdersCount").text(orders.length).prop("hidden", orders.length === 0);
-            $("#staffOrdersList").html(
-                orders.length
-                    ? orders.map(function (o) {
-                        var summary = (o.items || []).map(function (it) { return it.quantity + "x " + it.name; }).join(", ");
-                        var nextBtn = o.order_status === "PREPARING"
-                            ? '<button type="button" class="bb_btn_primary btn-sm" data-staff-order="' + o.id + '" data-next="READY">Mark Ready</button>'
-                            : '<button type="button" class="bb_btn_secondary btn-sm" data-staff-order="' + o.id + '" data-next="COMPLETED">Complete</button>';
-                        return '' +
-                            '<div class="staff_queue_row">' +
-                            '  <div>' +
-                            '    <strong>' + esc(o.order_number) + ' &middot; ' + esc(o.table_label) + '</strong>' +
-                            '    <div class="text-muted" style="font-size:12.5px;">' + esc(summary) + ' &middot; <span class="status_badge">' + esc(o.order_status) + '</span></div>' +
-                            '  </div>' +
-                            nextBtn +
-                            '</div>';
-                    }).join("")
-                    : '<span class="text-muted" style="font-size:13px;">No active kitchen orders.</span>'
-            );
+            var prep = orders.filter(function (o) { return o.order_status === "PREPARING"; });
+            var ready = orders.filter(function (o) { return o.order_status === "READY"; });
+            if (!orders.length) {
+                $("#staffOrdersList").html('<span class="text-muted" style="font-size:13px;">No active kitchen orders.</span>');
+                return;
+            }
+            var html = '';
+            html += '<div class="staff_queue_group"><h3 class="h6 mb-2">Preparing (' + prep.length + ')</h3>' +
+                (prep.length ? prep.map(renderOrderCard).join("") : '<span class="text-muted" style="font-size:12.5px;">None preparing.</span>') + '</div>';
+            html += '<div class="staff_queue_group mt-3"><h3 class="h6 mb-2">Ready (' + ready.length + ')</h3>' +
+                (ready.length ? ready.map(renderOrderCard).join("") : '<span class="text-muted" style="font-size:12.5px;">None ready.</span>') + '</div>';
+            $("#staffOrdersList").html(html);
         }).catch(function () {});
     }
 
@@ -351,7 +480,11 @@
         return api("GET", "/api/v1/staff/notifications/").then(function (data) {
             var unread = Number((data && data.unread_count) || 0);
             $("#staffNotifBadge").text(unread).attr("data-count", unread);
-            if (prevUnread !== null && unread > prevUnread) { playChime(); }
+            if (prevUnread !== null && unread > prevUnread) {
+                var newest = items[0] || {};
+                var chimeKind = (newest.title && newest.title.toLowerCase().indexOf("order") === -1) ? "request" : "order";
+                playChime(chimeKind);
+            }
             prevUnread = unread;
             var items = (data && data.results) || [];
             $("#staffNotifList").html(
@@ -447,14 +580,91 @@
             .catch(function (err) { showStaffToast(err.message); });
     });
 
+    $(document).on("click", "[data-floor-filter]", function () {
+        activeFloorFilter = $(this).attr("data-floor-filter") || "ALL";
+        $("[data-floor-filter]").removeClass("is-active");
+        $(this).addClass("is-active");
+        if (currentFloorData) { renderFloorData(currentFloorData); }
+    });
+
+    var pendingSeatTableId = null;
     $(document).on("click", "[data-seat-table]", function () {
-        var tid = $(this).attr("data-seat-table");
+        pendingSeatTableId = $(this).attr("data-seat-table");
         var cap = Number($(this).attr("data-table-cap") || 1);
-        api("POST", "/api/v1/staff/tables/" + tid + "/seat/", { guest_count: cap })
+        var label = $(this).attr("data-table-label") || "Table";
+        $("#staffSeatTitle").text("Seat " + label);
+        $("#staffSeatMeta").text("Table capacity: " + cap + " seat(s). Record actual party size.");
+        var opts = "";
+        for (var i = 1; i <= cap; i++) {
+            opts += '<option value="' + i + '"' + (i === Math.min(2, cap) ? ' selected' : '') + '>' + i + (i === 1 ? ' Guest' : ' Guests') + '</option>';
+        }
+        $("#staffSeatGuestInput").html(opts);
+        $("#staffSeatOverlay").addClass("is-open");
+    });
+
+    $("#staffSeatConfirmBtn").on("click", function () {
+        if (!pendingSeatTableId) { return; }
+        var guests = Number($("#staffSeatGuestInput").val() || 1);
+        $("#staffSeatOverlay").removeClass("is-open");
+        api("POST", "/api/v1/staff/tables/" + pendingSeatTableId + "/seat/", { guest_count: guests })
             .then(function (res) {
                 lastFloorSig = "";
                 loadFloor();
-                showPinModal("Seated at " + res.table_label, res.session_code, res.dining_pin);
+                showPinModal("Seated at " + res.table_label, res.session_code + " · " + guests + " guest(s)", res.dining_pin);
+            })
+            .catch(function (err) { showStaffToast(err.message); });
+    });
+
+    $(document).on("click", "[data-checkin-table]", function () {
+        var tid = $(this).attr("data-checkin-table");
+        api("POST", "/api/v1/staff/tables/" + tid + "/check-in/")
+            .then(function (res) {
+                lastFloorSig = "";
+                loadFloor();
+                showStaffToast(res.table_label + " checked in.");
+            })
+            .catch(function (err) { showStaffToast(err.message); });
+    });
+
+    var pendingTransferFromId = null;
+    $(document).on("click", "[data-transfer-table]", function () {
+        pendingTransferFromId = Number($(this).attr("data-transfer-table"));
+        var label = $(this).attr("data-table-label") || "Table";
+        var guests = Number($(this).attr("data-guests") || 1);
+        var eligible = (currentFloorData && currentFloorData.tables || []).filter(function (t) {
+            return t.id !== pendingTransferFromId && t.floor_status === "AVAILABLE" && t.capacity >= guests && !t.has_upcoming_conflict;
+        });
+        if (!eligible.length) {
+            showStaffToast("No available table fits " + guests + " guest(s) for transfer.");
+            return;
+        }
+        $("#staffTransferMeta").text("Move " + label + " (" + guests + " guest(s)) to:");
+        $("#staffTransferTargetSelect").html(eligible.map(function (t) {
+            return '<option value="' + t.id + '">' + esc(t.table_label) + ' (' + t.capacity + ' seats)</option>';
+        }).join(""));
+        $("#staffTransferOverlay").addClass("is-open");
+    });
+
+    $("#staffTransferConfirmBtn").on("click", function () {
+        var targetId = Number($("#staffTransferTargetSelect").val() || 0);
+        if (!pendingTransferFromId || !targetId) { return; }
+        $("#staffTransferOverlay").removeClass("is-open");
+        api("POST", "/api/v1/staff/tables/" + pendingTransferFromId + "/transfer/", { to_table_id: targetId })
+            .then(function () {
+                lastFloorSig = "";
+                loadFloor();
+                showStaffToast("Table transferred.");
+            })
+            .catch(function (err) { showStaffToast(err.message); });
+    });
+
+    $(document).on("click", "[data-checkin-res]", function () {
+        var rid = $(this).attr("data-checkin-res");
+        api("POST", "/api/v1/staff/reservations/" + rid + "/check-in/")
+            .then(function (res) {
+                lastFloorSig = "";
+                loadFloor();
+                showPinModal("Reservation Checked In · " + res.table_label, res.reservation_code + " · " + res.session_code, res.dining_pin);
             })
             .catch(function (err) { showStaffToast(err.message); });
     });
@@ -476,7 +686,21 @@
                 loadFloor();
                 showStaffToast(res.table_label + " moved to cleaning.");
             })
-            .catch(function (err) { showStaffToast(err.message); });
+            .catch(function (err) {
+                if (hasCap("exception") && err.message && err.message.indexOf("unpaid") !== -1) {
+                    if (window.confirm(err.message + "\n\nSupervisor Override: Force-close table anyway?")) {
+                        api("POST", "/api/v1/staff/tables/" + tid + "/release/", { force_exception: true })
+                            .then(function (res2) {
+                                lastFloorSig = "";
+                                loadFloor();
+                                showStaffToast(res2.table_label + " closed via supervisor exception.");
+                            })
+                            .catch(function (err2) { showStaffToast(err2.message); });
+                        return;
+                    }
+                }
+                showStaffToast(err.message);
+            });
     });
 
     $(document).on("click", "[data-clean-table]", function () {
@@ -485,7 +709,11 @@
             .then(function (res) {
                 lastFloorSig = "";
                 loadFloor();
-                showStaffToast(res.table_label + " is now available.");
+                if (res.suggested_waitlist) {
+                    showStaffToast(res.table_label + " clean · Offered to " + res.suggested_waitlist.guest_name + " (5m window).");
+                } else {
+                    showStaffToast(res.table_label + " is now available.");
+                }
             })
             .catch(function (err) { showStaffToast(err.message); });
     });

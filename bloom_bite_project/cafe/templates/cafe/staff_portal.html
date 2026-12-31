@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png" />
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=34" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=36" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}" rel="stylesheet" />
 </head>
 <body class="staff_portal_body admin_shell_body">
@@ -41,9 +41,9 @@
       <button type="button" class="admin_icon_btn" id="staffRefreshBtn" aria-label="Refresh floor" title="Refresh floor">
         <i class="fa fa-refresh" aria-hidden="true"></i>
       </button>
-      <span class="admin_demo_pill staff_desktop_only" title="Authenticated Floor Staff">
+      <span class="admin_demo_pill staff_desktop_only" id="staffConnPill" title="Live connection status">
         <span class="dot" aria-hidden="true"></span>
-        Staff Floor
+        <span id="staffConnText">Live</span>
       </span>
       <button type="button" class="admin_logout_btn staff_desktop_only" id="staffTopLogoutBtn">Sign Out</button>
       <a href="{% url 'cafe:home' %}" class="admin_back_link staff_desktop_only">Back to Cafe</a>
@@ -128,6 +128,16 @@
         </div>
       </div>
 
+      <div class="staff_filter_bar" id="staffTableFilters" role="tablist" aria-label="Filter tables by status">
+        <button type="button" class="staff_filter_chip is-active" data-floor-filter="ALL">All (16)</button>
+        <button type="button" class="staff_filter_chip" data-floor-filter="AVAILABLE">Available</button>
+        <button type="button" class="staff_filter_chip" data-floor-filter="OCCUPIED">Occupied</button>
+        <button type="button" class="staff_filter_chip" data-floor-filter="HELD">Held</button>
+        <button type="button" class="staff_filter_chip" data-floor-filter="RESERVED">Reserved</button>
+        <button type="button" class="staff_filter_chip" data-floor-filter="DEPARTURE_REQUESTED">Departing</button>
+        <button type="button" class="staff_filter_chip" data-floor-filter="CLEANING">Cleaning</button>
+      </div>
+
       <div id="staffFloorGrid" class="staff_floor_grid" aria-live="polite">
         <div class="text-muted py-4 text-center">Loading 16-table floor map...</div>
       </div>
@@ -137,6 +147,22 @@
         <h2 class="h6 mb-2">Cleaning Queue</h2>
         <div id="staffCleaningQueue" class="staff_queue_list">
           <span class="text-muted" style="font-size:13px;">No tables currently need cleaning.</span>
+        </div>
+      </div>
+
+      <!-- Today's Reservations & Check-In -->
+      <div class="staff_section_card mt-3">
+        <h2 class="h6 mb-2">Today's Reservations (Check-In)</h2>
+        <div id="staffReservationsList" class="staff_queue_list">
+          <span class="text-muted" style="font-size:13px;">No pending reservations for today.</span>
+        </div>
+      </div>
+
+      <!-- Recent Floor Activity History -->
+      <div class="staff_section_card mt-3">
+        <h2 class="h6 mb-2">Recent Floor Activity</h2>
+        <div id="staffActivityList" class="staff_queue_list">
+          <span class="text-muted" style="font-size:13px;">No recent activity yet.</span>
         </div>
       </div>
     </section>
@@ -243,6 +269,38 @@
   <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
   <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
   <script src="{% static 'cafe/js/qrcode.min.js' %}?v=1"></script>
-  <script src="{% static 'cafe/js/staff.js' %}?v=4"></script>
+  <!-- Seat Party Size Modal -->
+  <div class="bb_overlay" id="staffSeatOverlay" role="dialog" aria-modal="true" aria-labelledby="staffSeatTitle">
+    <div class="bb_dialog" style="max-width:380px;">
+      <div class="bb_dialog_header">
+        <h3 id="staffSeatTitle">Seat Guests</h3>
+        <button type="button" class="bb_close_btn" data-staff-close aria-label="Close seat modal">&times;</button>
+      </div>
+      <p id="staffSeatMeta" class="text-muted mb-3" style="font-size:13px;"></p>
+      <div class="form-group">
+        <label for="staffSeatGuestInput">Actual Number of Guests</label>
+        <select id="staffSeatGuestInput" class="form-control"></select>
+      </div>
+      <button type="button" class="bb_btn_primary w-100" id="staffSeatConfirmBtn">Confirm &amp; Issue PIN</button>
+    </div>
+  </div>
+
+  <!-- Table Transfer Modal -->
+  <div class="bb_overlay" id="staffTransferOverlay" role="dialog" aria-modal="true" aria-labelledby="staffTransferTitle">
+    <div class="bb_dialog" style="max-width:400px;">
+      <div class="bb_dialog_header">
+        <h3 id="staffTransferTitle">Transfer Table</h3>
+        <button type="button" class="bb_close_btn" data-staff-close aria-label="Close transfer modal">&times;</button>
+      </div>
+      <p id="staffTransferMeta" class="text-muted mb-3" style="font-size:13px;"></p>
+      <div class="form-group">
+        <label for="staffTransferTargetSelect">Target Available Table</label>
+        <select id="staffTransferTargetSelect" class="form-control"></select>
+      </div>
+      <button type="button" class="bb_btn_primary w-100" id="staffTransferConfirmBtn">Confirm Transfer</button>
+    </div>
+  </div>
+
+  <script src="{% static 'cafe/js/staff.js' %}?v=5"></script>
 </body>
 </html>

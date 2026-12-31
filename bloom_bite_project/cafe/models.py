@@ -1227,7 +1227,9 @@ class DiningSession(models.Model):
     # MySQL-compatible uniqueness guard: equals table_id while session is live, NULL when CLOSED/EXPIRED.
     active_table_lock_id = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
     hold_expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    held_by_payment = models.BooleanField(default=False)
     started_at = models.DateTimeField(auto_now_add=True)
+    checked_in_at = models.DateTimeField(null=True, blank=True)
     departure_requested_at = models.DateTimeField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)
     assigned_by = models.ForeignKey(
@@ -1346,6 +1348,7 @@ class TableServiceRequest(models.Model):
         related_name="handled_service_requests",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    accepted_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -1420,3 +1423,37 @@ class WaitlistEntry(models.Model):
 
     def __str__(self):
         return f"{self.waitlist_code} ({self.guest_name}, {self.party_size}p · {self.status})"
+
+
+class FloorActivityLog(models.Model):
+    """Audit trail of operational floor actions (seat, check-in, transfer, order, clean, exception)."""
+
+    table = models.ForeignKey(
+        CafeTable,
+        on_delete=models.CASCADE,
+        related_name="activity_logs",
+    )
+    dining_session = models.ForeignKey(
+        DiningSession,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="activity_logs",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="floor_activity_logs",
+    )
+    action = models.CharField(max_length=32, db_index=True)
+    summary = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "cafe_floor_activity_log"
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.action} @ {self.table.table_label}: {self.summary}"

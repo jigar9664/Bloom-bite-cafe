@@ -13,6 +13,8 @@ from .models import (
     CafeTable,
     DiningSession,
     EventBooking,
+    FloorActivityLog,
+    Notification,
     Order,
     Payment,
     Reservation,
@@ -21,6 +23,61 @@ from .models import (
 )
 
 CHECKOUT_HOLD_MINUTES = 5
+WAITLIST_OFFER_MINUTES = 5
+PAID_HOLD_ARRIVAL_MINUTES = 30
+
+
+def log_floor_activity(table, action: str, summary: str, dining_session=None, actor=None):
+    """Record an operational floor audit entry."""
+    return FloorActivityLog.objects.create(
+        table=table,
+        dining_session=dining_session,
+        actor=actor,
+        action=action,
+        summary=summary[:255],
+    )
+
+
+def get_upcoming_table_warnings(now=None) -> dict:
+    """Return upcoming reservation/event warning metadata keyed by table_id."""
+    now = now or timezone.localtime()
+    protection_mins = get_reservation_protection_minutes()
+    window_end = now + timedelta(minutes=protection_mins)
+    today = now.date()
+    dates_to_check = {today, window_end.date()}
+    warnings_map = {}
+
+    reservations = (
+        Reservation.objects.filter(
+            reservation_date__in=dates_to_check,
+            status__in=[Reservation.Status.PENDING, Reservation.Status.CONFIRMED],
+        )
+        .select_related("table", "customer")
+        .order_by("reservation_date", "start_time")
+    )
+    for res in reservations:
+        if not res.table_id:
+            continue
+        res_start = timezone.make_aware(datetime.combine(res.reservation_date, res.start_time), now.tzinfo)
+        res_end = timezone.make_aware(datetime.combine(res.reservation_date, res.end_time), now.tzinfo) + timedelta(
+            minutes=BOOKING_BUFFER_MINUTES
+        )
+        if res_start <= window_end and res_end >= now and res.table_id not in warnings_map:
+            # Check if already checked into a live session
+            already_seated = DiningSession.objects.filter(
+                reservation=res,
+                status__in=DiningSession.LIVE_STATUSES,
+            ).exists()
+            if not already_seated:
+                warnings_map[res.table_id] = {
+                    "reservation_id": res.id,
+                    "reservation_code": res.reservation_code,
+                    "start_time": res.start_time.strftime("%H:%M"),
+                    "guest_count": res.guest_count,
+                    "customer_name": res.customer.full_name if res.customer_id else "Guest",
+                    "status": res.status,
+                }
+    return warnings_map
 
 SESSION_TO_TABLE_STATUS = {
     DiningSession.Status.HOLD: CafeTable.FloorStatus.HELD,
@@ -133,7 +190,7 @@ def _validate_session_transition(session: DiningSession, next_status: str) -> No
 
 @transaction.atomic
 def reconcile_expired_holds(table: CafeTable = None) -> int:
-    """Expire stale 5-minute HOLD sessions safely, promoting any hold that already has a PAID payment."""
+    """Expire stale unpaid 5-minute HOLD sessions; keep paid holds HELD awaiting physical check-in."""
     now = timezone.now()
     qs = DiningSession.objects.select_for_update().filter(
         status=DiningSession.Status.HOLD,
@@ -150,11 +207,13 @@ def reconcile_expired_holds(table: CafeTable = None) -> int:
             payment_status=Payment.Status.PAID,
         ).exists()
         if has_paid_order:
-            session.status = DiningSession.Status.ACTIVE
-            session.hold_expires_at = None
-            session.save()
-            locked_table.floor_status = CafeTable.FloorStatus.OCCUPIED
-            locked_table.save(update_fields=["floor_status"])
+            # Separate payment from physical seating: keep HELD awaiting QR+PIN or staff Check In
+            session.held_by_payment = True
+            session.hold_expires_at = now + timedelta(minutes=PAID_HOLD_ARRIVAL_MINUTES)
+            session.save(update_fields=["held_by_payment", "hold_expires_at"])
+            if locked_table.floor_status != CafeTable.FloorStatus.HELD:
+                locked_table.floor_status = CafeTable.FloorStatus.HELD
+                locked_table.save(update_fields=["floor_status"])
         else:
             session.status = DiningSession.Status.EXPIRED
             session.closed_at = now
@@ -183,11 +242,8 @@ def release_customer_hold(session_id: int, customer) -> bool:
         payment_status=Payment.Status.PAID,
     ).exists()
     if has_paid_order:
-        session.status = DiningSession.Status.ACTIVE
-        session.hold_expires_at = None
-        session.save()
-        locked_table.floor_status = CafeTable.FloorStatus.OCCUPIED
-        locked_table.save(update_fields=["floor_status"])
+        session.held_by_payment = True
+        session.save(update_fields=["held_by_payment"])
         return False
 
     session.status = DiningSession.Status.EXPIRED
@@ -257,6 +313,7 @@ def activate_walkin_session(
     if reservation is None and has_upcoming_booking_conflict(locked_table):
         raise ValidationError(f"{locked_table.table_label} is protected for an upcoming reservation or event.")
 
+    now = timezone.now()
     session = DiningSession(
         session_code=f"SES-{secrets.token_hex(4).upper()}",
         table=locked_table,
@@ -265,6 +322,7 @@ def activate_walkin_session(
         guest_count=guest_count,
         status=DiningSession.Status.ACTIVE,
         hold_expires_at=None,
+        checked_in_at=now,
         assigned_by=assigned_by,
     )
     raw_pin = session.issue_pin(save=False)
@@ -273,7 +331,86 @@ def activate_walkin_session(
     _validate_table_transition(locked_table, CafeTable.FloorStatus.OCCUPIED)
     locked_table.floor_status = CafeTable.FloorStatus.OCCUPIED
     locked_table.save(update_fields=["floor_status"])
+    log_floor_activity(
+        locked_table,
+        "SEATED",
+        f"Seated {guest_count} guest(s) on {locked_table.table_label} ({session.session_code}).",
+        dining_session=session,
+        actor=assigned_by,
+    )
     return session, raw_pin
+
+
+@transaction.atomic
+def check_in_session(table_id: int, staff_user):
+    """Staff Check In for a HELD session awaiting physical arrival."""
+    locked_table = CafeTable.objects.select_for_update().get(pk=table_id)
+    session = DiningSession.objects.select_for_update().filter(
+        table=locked_table,
+        status=DiningSession.Status.HOLD,
+    ).first()
+    if not session:
+        raise ValidationError(f"{locked_table.table_label} does not have a held session awaiting check-in.")
+
+    now = timezone.now()
+    _validate_session_transition(session, DiningSession.Status.ACTIVE)
+    _validate_table_transition(locked_table, CafeTable.FloorStatus.OCCUPIED)
+    session.status = DiningSession.Status.ACTIVE
+    session.hold_expires_at = None
+    session.held_by_payment = False
+    session.checked_in_at = now
+    session.save()
+
+    locked_table.floor_status = CafeTable.FloorStatus.OCCUPIED
+    locked_table.save(update_fields=["floor_status"])
+    log_floor_activity(
+        locked_table,
+        "CHECKED_IN",
+        f"Checked in held session {session.session_code} ({session.guest_count} guests).",
+        dining_session=session,
+        actor=staff_user,
+    )
+    return session
+
+
+@transaction.atomic
+def check_in_reservation(reservation_id: int, staff_user, table_id: int = None):
+    """Link an existing reservation to an active DiningSession upon guest arrival."""
+    res = Reservation.objects.select_for_update().select_related("table", "customer").get(pk=reservation_id)
+    if res.status not in (Reservation.Status.CONFIRMED, Reservation.Status.PENDING):
+        raise ValidationError(f"Reservation {res.reservation_code} is {res.status.lower()} and cannot be checked in.")
+    existing = DiningSession.objects.filter(
+        reservation=res,
+        status__in=DiningSession.LIVE_STATUSES,
+    ).first()
+    if existing:
+        raise ValidationError(f"Reservation {res.reservation_code} is already checked in on {existing.table.table_label}.")
+
+    target_table_id = table_id or res.table_id
+    if not target_table_id:
+        fit = recommend_smallest_fit_table(res.guest_count)
+        if not fit:
+            raise ValidationError("No suitable available table found for this reservation.")
+        target_table_id = fit.id
+
+    session, raw_pin = activate_walkin_session(
+        table_id=target_table_id,
+        guest_count=res.guest_count,
+        customer=res.customer,
+        assigned_by=staff_user,
+        reservation=res,
+    )
+    if res.status == Reservation.Status.PENDING:
+        res.status = Reservation.Status.CONFIRMED
+        res.save(update_fields=["status", "updated_at"])
+    log_floor_activity(
+        session.table,
+        "RESERVATION_CHECKED_IN",
+        f"Checked in reservation {res.reservation_code} ({res.guest_count} guests) at {session.table.table_label}.",
+        dining_session=session,
+        actor=staff_user,
+    )
+    return res, session, raw_pin
 
 
 @transaction.atomic
@@ -302,14 +439,14 @@ def request_departure(session_id: int, customer=None):
 
 
 @transaction.atomic
-def release_table_to_cleaning(session_id: int, staff_user):
+def release_table_to_cleaning(session_id: int, staff_user, force_exception: bool = False):
     """Staff-controlled release of an occupied/departing table into CLEANING."""
     session = DiningSession.objects.select_for_update().select_related("table").get(pk=session_id)
     locked_table = CafeTable.objects.select_for_update().get(pk=session.table_id)
     _validate_session_transition(session, DiningSession.Status.CLOSED)
     _validate_table_transition(locked_table, CafeTable.FloorStatus.CLEANING)
 
-    # Prevent closing a table that still has an unresolved online (non-cash) payment on a non-cancelled order
+    # Validate ALL outstanding bills (both cash and online) before normal closure
     unresolved = (
         Payment.objects.filter(
             order__dining_session=session,
@@ -317,13 +454,13 @@ def release_table_to_cleaning(session_id: int, staff_user):
             order__total_amount__gt=0,
         )
         .exclude(order__order_status=Order.Status.CANCELLED)
-        .exclude(payment_method=Payment.Method.CASH)
         .select_related("order")
         .first()
     )
-    if unresolved:
+    if unresolved and not force_exception:
+        kind = "cash" if unresolved.payment_method == Payment.Method.CASH else "online"
         raise ValidationError(
-            f"Cannot close {locked_table.table_label}: order {unresolved.order.order_number} has an unresolved online payment."
+            f"Cannot close {locked_table.table_label}: order {unresolved.order.order_number} has an unpaid {kind} payment."
         )
 
     now = timezone.now()
@@ -338,17 +475,145 @@ def release_table_to_cleaning(session_id: int, staff_user):
 
     locked_table.floor_status = CafeTable.FloorStatus.CLEANING
     locked_table.save(update_fields=["floor_status"])
+    log_floor_activity(
+        locked_table,
+        "EXCEPTION_OVERRIDE" if (unresolved and force_exception) else "RELEASED",
+        (
+            f"Supervisor exception release with unpaid order {unresolved.order.order_number}."
+            if (unresolved and force_exception)
+            else f"Released {locked_table.table_label} ({session.session_code}) to cleaning."
+        ),
+        dining_session=session,
+        actor=staff_user,
+    )
     return locked_table
 
 
 @transaction.atomic
+def expire_stale_waitlist_offers(now=None) -> int:
+    """Expire NOTIFIED waitlist offers whose 5-minute acceptance window has elapsed."""
+    now = now or timezone.now()
+    return WaitlistEntry.objects.filter(
+        status=WaitlistEntry.Status.NOTIFIED,
+        expires_at__lte=now,
+    ).update(status=WaitlistEntry.Status.EXPIRED)
+
+
+@transaction.atomic
 def confirm_table_cleaned(table_id: int, staff_user):
-    """Staff confirmation required to move a CLEANING table back to AVAILABLE."""
+    """Staff confirmation required to move a CLEANING table back to AVAILABLE and auto-offer waitlist."""
     locked_table = CafeTable.objects.select_for_update().get(pk=table_id)
     _validate_table_transition(locked_table, CafeTable.FloorStatus.AVAILABLE)
     locked_table.floor_status = CafeTable.FloorStatus.AVAILABLE
     locked_table.save(update_fields=["floor_status"])
-    return locked_table
+    log_floor_activity(
+        locked_table,
+        "CLEANED",
+        f"Marked {locked_table.table_label} clean and available.",
+        actor=staff_user,
+    )
+
+    now = timezone.now()
+    expire_stale_waitlist_offers(now=now)
+
+    offered_entry = None
+    if not has_upcoming_booking_conflict(locked_table):
+        candidate = (
+            WaitlistEntry.objects.select_for_update()
+            .select_related("customer__user")
+            .filter(
+                status=WaitlistEntry.Status.WAITING,
+                party_size__lte=locked_table.capacity,
+            )
+            .order_by("created_at", "id")
+            .first()
+        )
+        if candidate:
+            candidate.status = WaitlistEntry.Status.NOTIFIED
+            candidate.assigned_table = locked_table
+            candidate.notified_at = now
+            candidate.expires_at = now + timedelta(minutes=WAITLIST_OFFER_MINUTES)
+            candidate.save(update_fields=["status", "assigned_table", "notified_at", "expires_at"])
+            offered_entry = candidate
+            if candidate.customer_id and candidate.customer.user_id:
+                Notification.objects.create(
+                    recipient=candidate.customer.user,
+                    notification_type=Notification.Type.SYSTEM,
+                    title=f"{locked_table.table_label} Available",
+                    message=(
+                        f"{locked_table.table_label} ({locked_table.capacity} seats) is ready for your party of "
+                        f"{candidate.party_size}. Please check in within {WAITLIST_OFFER_MINUTES} minutes."
+                    ),
+                    related_object_id=candidate.waitlist_code,
+                    dedupe_key=f"wl_offer_{candidate.id}_{locked_table.id}_{int(now.timestamp())}",
+                )
+            log_floor_activity(
+                locked_table,
+                "WAITLIST_OFFERED",
+                f"Suggested {locked_table.table_label} to {candidate.guest_name} ({candidate.party_size}p, 5m window).",
+                actor=staff_user,
+            )
+
+    return locked_table, offered_entry
+
+
+@transaction.atomic
+def transfer_table_session(from_table_id: int, to_table_id: int, staff_user):
+    """Atomically transfer a live dining session and its orders to another eligible available table."""
+    if from_table_id == to_table_id:
+        raise ValidationError("Source and target tables must be different.")
+
+    first_id, second_id = sorted([from_table_id, to_table_id])
+    first_tbl = CafeTable.objects.select_for_update().get(pk=first_id)
+    second_tbl = CafeTable.objects.select_for_update().get(pk=second_id)
+    from_tbl = first_tbl if first_tbl.id == from_table_id else second_tbl
+    to_tbl = second_tbl if second_tbl.id == to_table_id else first_tbl
+
+    reconcile_expired_holds(table=to_tbl)
+    to_tbl.refresh_from_db()
+
+    session = DiningSession.objects.select_for_update().filter(
+        table=from_tbl,
+        status__in=[DiningSession.Status.ACTIVE, DiningSession.Status.DEPARTURE_REQUESTED],
+    ).first()
+    if not session:
+        raise ValidationError(f"{from_tbl.table_label} does not have an active dining session to transfer.")
+    if not to_tbl.is_active or to_tbl.floor_status != CafeTable.FloorStatus.AVAILABLE:
+        raise ValidationError(f"{to_tbl.table_label} is currently {to_tbl.floor_status.lower()}.")
+    if to_tbl.capacity < session.guest_count:
+        raise ValidationError(
+            f"{to_tbl.table_label} ({to_tbl.capacity} seats) cannot accommodate {session.guest_count} guests."
+        )
+    if has_upcoming_booking_conflict(to_tbl):
+        raise ValidationError(f"{to_tbl.table_label} is protected for an upcoming reservation or event.")
+
+    session.table = to_tbl
+    session.active_table_lock_id = to_tbl.id
+    session.save()
+
+    Order.objects.filter(dining_session=session).exclude(order_status=Order.Status.CANCELLED).update(table=to_tbl)
+    TableServiceRequest.objects.filter(
+        dining_session=session,
+        status__in=[TableServiceRequest.Status.OPEN, TableServiceRequest.Status.ACKNOWLEDGED],
+    ).update(table=to_tbl)
+
+    from_tbl.floor_status = CafeTable.FloorStatus.CLEANING
+    from_tbl.save(update_fields=["floor_status"])
+    to_tbl.floor_status = (
+        CafeTable.FloorStatus.DEPARTURE_REQUESTED
+        if session.status == DiningSession.Status.DEPARTURE_REQUESTED
+        else CafeTable.FloorStatus.OCCUPIED
+    )
+    to_tbl.save(update_fields=["floor_status"])
+
+    log_floor_activity(
+        to_tbl,
+        "TRANSFERRED",
+        f"Transferred {session.session_code} ({session.guest_count}p) from {from_tbl.table_label} to {to_tbl.table_label}.",
+        dining_session=session,
+        actor=staff_user,
+    )
+    return session, from_tbl, to_tbl
 
 
 @transaction.atomic
@@ -402,11 +667,20 @@ def join_table_via_qr_and_pin(qr_token: str, raw_pin: str, customer=None):
         # Joining via physical table QR + PIN by the holding customer activates the held session
         session.status = DiningSession.Status.ACTIVE
         session.hold_expires_at = None
+        session.held_by_payment = False
+        session.checked_in_at = timezone.now()
         if customer is not None and session.customer is None:
             session.customer = customer
         session.save()
         table.floor_status = CafeTable.FloorStatus.OCCUPIED
         table.save(update_fields=["floor_status"])
+        log_floor_activity(
+            table,
+            "CHECKED_IN",
+            f"Customer checked in via QR + PIN ({session.session_code}).",
+            dining_session=session,
+            actor=customer.user if customer else None,
+        )
     elif customer is not None and session.customer is None:
         session.customer = customer
         session.save(update_fields=["customer"])

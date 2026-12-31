@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from cafe.floor_state import reconcile_expired_holds
+from cafe.floor_state import log_floor_activity, reconcile_expired_holds
 from cafe.models import (
     CafeTable,
     Cart,
@@ -637,6 +637,75 @@ class AdminOrderListView(APIView):
         return Response(OrderSerializer(orders, many=True).data, status=status.HTTP_200_OK)
 
 
+def transition_order_status(order_id: int, new_status: str, actor=None, allow_cancel: bool = True):
+    """Centralized atomic order status transition shared by Admin and Staff portals."""
+    allowed_order_transitions = {
+        Order.Status.PREPARING: {Order.Status.PREPARING, Order.Status.READY, Order.Status.COMPLETED, Order.Status.CANCELLED},
+        Order.Status.READY: {Order.Status.READY, Order.Status.COMPLETED, Order.Status.CANCELLED},
+        Order.Status.COMPLETED: {Order.Status.COMPLETED},
+        Order.Status.CANCELLED: {Order.Status.CANCELLED},
+    }
+    if not allow_cancel and new_status == Order.Status.CANCELLED:
+        raise DRFValidationError({"order_status": "Staff can only mark orders READY or COMPLETED."})
+
+    with transaction.atomic():
+        order = get_object_or_404(
+            Order.objects.select_related("customer", "customer__user", "table").select_for_update(),
+            pk=order_id,
+        )
+        if new_status not in allowed_order_transitions.get(order.order_status, set()):
+            raise DRFValidationError(
+                {"detail": f"Invalid order status transition from {order.order_status} to {new_status}."}
+            )
+        if new_status in {Order.Status.READY, Order.Status.COMPLETED}:
+            is_zero_settled = order.total_amount <= Decimal("0.00")
+            if not is_zero_settled:
+                order_payments = list(order.payments.select_for_update())
+                has_paid = any(p.payment_status == Payment.Status.PAID for p in order_payments)
+                is_online_order = any(p.payment_method != Payment.Method.CASH for p in order_payments)
+                if is_online_order and not has_paid:
+                    raise DRFValidationError(
+                        {"detail": "Unpaid online orders cannot be fulfilled until Razorpay payment is verified."}
+                    )
+                if new_status == Order.Status.COMPLETED and not has_paid:
+                    raise DRFValidationError(
+                        {"detail": "Payment must be confirmed by an administrator before completing this order."}
+                    )
+        if new_status != order.order_status:
+            order.order_status = new_status
+            order.save(update_fields=["order_status", "updated_at"])
+
+            if new_status == Order.Status.CANCELLED:
+                CouponRedemption.objects.filter(
+                    order=order, status=CouponRedemption.Status.APPLIED
+                ).update(status=CouponRedemption.Status.RELEASED)
+
+            Notification.objects.create(
+                recipient=order.customer.user,
+                notification_type=Notification.Type.ORDER_STATUS,
+                title=f"Order {order.order_number} {order.get_order_status_display()}",
+                message=f"Status: {order.get_order_status_display()}.",
+                related_object_id=order.order_number,
+            )
+            if new_status in {Order.Status.READY, Order.Status.CANCELLED}:
+                queue_order_status_email(order, new_status)
+
+            if order.table_id and new_status in {Order.Status.READY, Order.Status.COMPLETED}:
+                log_floor_activity(
+                    order.table,
+                    f"ORDER_{new_status}",
+                    f"Order {order.order_number} marked {new_status.lower()}.",
+                    dining_session=order.dining_session,
+                    actor=actor,
+                )
+
+    return (
+        Order.objects.select_related("table", "customer")
+        .prefetch_related("items", "payments")
+        .get(pk=order.pk)
+    )
+
+
 class AdminOrderDetailView(APIView):
     """Admin-only order status update with customer notification."""
 
@@ -654,64 +723,7 @@ class AdminOrderDetailView(APIView):
         serializer = AdminOrderStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_status = serializer.validated_data["order_status"]
-
-        allowed_order_transitions = {
-            Order.Status.PREPARING: {Order.Status.PREPARING, Order.Status.READY, Order.Status.COMPLETED, Order.Status.CANCELLED},
-            Order.Status.READY: {Order.Status.READY, Order.Status.COMPLETED, Order.Status.CANCELLED},
-            Order.Status.COMPLETED: {Order.Status.COMPLETED},
-            Order.Status.CANCELLED: {Order.Status.CANCELLED},
-        }
-
-        with transaction.atomic():
-            order = get_object_or_404(
-                Order.objects.select_related("customer", "customer__user").select_for_update(),
-                pk=pk,
-            )
-            if new_status not in allowed_order_transitions.get(order.order_status, set()):
-                return Response(
-                    {"detail": f"Invalid order status transition from {order.order_status} to {new_status}."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if new_status in {Order.Status.READY, Order.Status.COMPLETED}:
-                is_zero_settled = order.total_amount <= Decimal("0.00")
-                if not is_zero_settled:
-                    order_payments = list(order.payments.select_for_update())
-                    has_paid = any(p.payment_status == Payment.Status.PAID for p in order_payments)
-                    is_online_order = any(p.payment_method != Payment.Method.CASH for p in order_payments)
-                    if is_online_order and not has_paid:
-                        return Response(
-                            {"detail": "Unpaid online orders cannot be fulfilled until Razorpay payment is verified."},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-                    if new_status == Order.Status.COMPLETED and not has_paid:
-                        return Response(
-                            {"detail": "Order cannot be marked COMPLETED without a verified PAID payment."},
-                            status=status.HTTP_400_BAD_REQUEST,
-                        )
-            if new_status != order.order_status:
-                order.order_status = new_status
-                order.save()
-
-                if new_status == Order.Status.CANCELLED:
-                    CouponRedemption.objects.filter(
-                        order=order, status=CouponRedemption.Status.APPLIED
-                    ).update(status=CouponRedemption.Status.RELEASED)
-
-                Notification.objects.create(
-                    recipient=order.customer.user,
-                    notification_type=Notification.Type.ORDER_STATUS,
-                    title=f"Order {order.order_number} {order.get_order_status_display()}",
-                    message=f"Status: {order.get_order_status_display()}.",
-                    related_object_id=order.order_number,
-                )
-                if new_status in {Order.Status.READY, Order.Status.CANCELLED}:
-                    queue_order_status_email(order, new_status)
-
-        order = (
-            Order.objects.select_related("table", "customer")
-            .prefetch_related("items", "payments")
-            .get(pk=order.pk)
-        )
+        order = transition_order_status(pk, new_status, actor=request.user, allow_cancel=True)
         return Response(OrderSerializer(order).data, status=status.HTTP_200_OK)
 
 

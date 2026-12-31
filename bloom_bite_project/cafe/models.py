@@ -1223,6 +1223,7 @@ class DiningSession(models.Model):
     )
     guest_count = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
     pin_hash = models.CharField(max_length=64, blank=True, default="")
+    session_qr_token = models.CharField(max_length=64, null=True, blank=True, unique=True)
     status = models.CharField(max_length=24, choices=Status.choices, default=Status.ACTIVE, db_index=True)
     # MySQL-compatible uniqueness guard: equals table_id while session is live, NULL when CLOSED/EXPIRED.
     active_table_lock_id = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
@@ -1289,8 +1290,11 @@ class DiningSession(models.Model):
             )
         if self.status in self.LIVE_STATUSES:
             self.active_table_lock_id = self.table_id
+            if not self.session_qr_token:
+                self.session_qr_token = secrets.token_urlsafe(24)
         else:
             self.active_table_lock_id = None
+            self.session_qr_token = None
         if self.status == self.Status.HOLD and not self.hold_expires_at:
             raise ValidationError({"hold_expires_at": "Checkout hold requires a 5-minute expiry timestamp."})
         if self.status == self.Status.ACTIVE:

@@ -32,6 +32,32 @@
     var pendingQrToken = (typeof URLSearchParams !== "undefined")
         ? (new URLSearchParams(window.location.search).get("table_qr") || "")
         : "";
+    var pendingSessionQrToken = (typeof URLSearchParams !== "undefined")
+        ? (new URLSearchParams(window.location.search).get("session_qr") || "")
+        : "";
+
+    function performSessionQrJoin(token) {
+        if (!token) { return; }
+        apiRequest("POST", "/api/v1/floor/session-join/", { session_qr: token })
+            .then(function (sess) {
+                activeDiningSession = sess;
+                checkoutServiceType = "DINE_IN";
+                checkoutSelectedTableId = sess.table_id;
+                pendingSessionQrToken = "";
+                if (window.history && window.history.replaceState) {
+                    window.history.replaceState({}, document.title, window.location.pathname);
+                }
+                return fetchMyTable().then(function () {
+                    activeActivityTab = "table";
+                    renderActivityDrawer();
+                    openOverlay("#bbActivityOverlay");
+                    showToast("Joined " + sess.table_label + "! You can now order without a PIN.");
+                });
+            })
+            .catch(function (err) {
+                showToast(err.message || "Unable to join dining session.");
+            });
+    }
     var checkoutAvailabilityTimer = null;
     var checkoutHoldTimer = null;
     var myTableElapsedTimer = null;
@@ -622,6 +648,8 @@
             } else if (action.type === "booking") {
                 var $bf = $(".booking_form");
                 if ($bf.length) { $bf.trigger("submit"); }
+            } else if (action.type === "session_join" && action.sessionQr) {
+                performSessionQrJoin(action.sessionQr);
             } else if (action.type === "qr_join" && action.qrToken) {
                 pendingQrToken = action.qrToken;
                 $("#bbQrPinInput").val("");
@@ -1171,7 +1199,10 @@
                 var sessTotal = sessOrders.reduce(function (sum, o) {
                     return o.order_status === "CANCELLED" ? sum : (sum + Number(o.total_amount || 0));
                 }, 0);
-                var startIso = sess.started_at || sess.created_at;
+                var startIso = sess.checked_in_at || sess.started_at || sess.created_at;
+                var joinUrl = (sess.session_qr_token && sess.status !== "HOLD")
+                    ? (window.location.origin + "/menu/?session_qr=" + encodeURIComponent(sess.session_qr_token))
+                    : "";
                 var isDeparting = sess.status === "DEPARTURE_REQUESTED";
                 var reqsHtml = (myTableState.service_requests || []).slice(0, 5).map(function (r) {
                     return '<div class="d-flex justify-content-between align-items-center py-1" style="border-bottom:1px solid #f1ece4;font-size:12.5px;">' +
@@ -1204,6 +1235,7 @@
                     '    <button type="button" class="bb_btn_secondary btn-sm" data-table-svc="WATER">Request Water</button>' +
                     '    <button type="button" class="bb_btn_secondary btn-sm" data-table-svc="ASSISTANCE">Call Staff</button>' +
                     '    <button type="button" class="bb_btn_secondary btn-sm" data-table-svc="DEPARTURE" ' + (isDeparting ? 'disabled' : '') + '>' + (isDeparting ? 'Departure Requested' : 'Finish Dining') + '</button>' +
+                    (joinUrl ? ('    <button type="button" class="bb_btn_secondary btn-sm" id="bbMyTableShareBtn" data-join-url="' + esc(joinUrl) + '">Copy Join Link</button>') : '') +
                     '  </div>' +
                     (isDeparting ? '<p class="text-muted mt-2 mb-0" style="font-size:12px;">Staff will confirm your departure and release the table.</p>' : '') +
                     '</div>' +
@@ -2458,18 +2490,25 @@
             }).then(function () {
                 renderSavedBookings();
                 renderFeedbackList();
-                if (pendingQrToken) {
+                if (pendingSessionQrToken) {
                     if (currentUser) {
-                        $("#bbQrPinInput").val("");
-                        $("#bbQrJoinFeedback").removeClass("is-success is-error").text("");
-                        openOverlay("#bbQrJoinOverlay");
+                        performSessionQrJoin(pendingSessionQrToken);
                     } else {
-                        pendingAuthAction = { type: "qr_join", qrToken: pendingQrToken };
+                        pendingAuthAction = { type: "session_join", sessionQr: pendingSessionQrToken };
                         activeAccountTab = "login";
                         renderAccountModal();
                         openOverlay("#bbAccountOverlay");
-                        showToast("Sign in to verify your table dining PIN.");
+                        showToast("Sign in to link your account to this table.");
                     }
+                } else if (pendingQrToken) {
+                    apiRequest("GET", "/api/v1/floor/identify/?table_qr=" + encodeURIComponent(pendingQrToken))
+                        .then(function (tbl) {
+                            if (window.history && window.history.replaceState) {
+                                window.history.replaceState({}, document.title, window.location.pathname);
+                            }
+                            showToast(tbl.table_label + " (" + tbl.floor_status + ") — scan your active dining session QR from staff or select a table at checkout.");
+                        })
+                        .catch(function () {});
                 }
             });
         }
@@ -2999,6 +3038,20 @@
                 .finally(function () {
                     $btn.prop("disabled", false);
                 });
+        });
+
+        $(document).on("click", "#bbMyTableShareBtn", function () {
+            var url = $(this).attr("data-join-url") || "";
+            if (!url) { return; }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(url).then(function () {
+                    showToast("Join Table link copied! Share with friends at your table.");
+                }).catch(function () {
+                    showToast("Join link: " + url);
+                });
+            } else {
+                showToast("Join link: " + url);
+            }
         });
 
         $(document).on("click", "#bbMyTableOrderMoreBtn", function () {

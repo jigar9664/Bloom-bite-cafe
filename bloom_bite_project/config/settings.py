@@ -290,6 +290,8 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAIN
 SECURE_HSTS_PRELOAD = _env_bool('DJANGO_SECURE_HSTS_PRELOAD', not DEBUG)
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
+# Prevent query tokens (e.g. ?session_qr=...) from leaking in Referer headers to external URLs
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 # Allow Razorpay Checkout 3DS/Netbanking popups to communicate back via window.opener
 SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
 

@@ -235,17 +235,6 @@
     </button>
   </nav>
 
-  <!-- Issued PIN Modal (Displayed once upon seating or PIN regeneration) -->
-  <div class="bb_overlay" id="staffPinOverlay" role="dialog" aria-modal="true" aria-labelledby="staffPinTitle">
-    <div class="bb_dialog bb_success_dialog">
-      <h3 id="staffPinTitle" class="bb_success_title">Table Dining PIN</h3>
-      <p id="staffPinSub" class="bb_success_sub"></p>
-      <div id="staffPinValue" class="staff_pin_display">------</div>
-      <p class="mb-3" style="font-size:12.5px;color:#d6cfc7;">Share this 6-digit PIN with the seated guest. It is stored as an HMAC hash and will not be shown again.</p>
-      <button type="button" class="bb_btn_primary" data-staff-close>Done</button>
-    </div>
-  </div>
-
   <!-- Table QR Code Print & Download Modal -->
   <div class="bb_overlay" id="staffQrOverlay" role="dialog" aria-modal="true" aria-labelledby="staffQrTitle">
     <div class="bb_dialog" style="max-width:420px;text-align:center;">
@@ -281,7 +270,7 @@
         <label for="staffSeatGuestInput">Actual Number of Guests</label>
         <select id="staffSeatGuestInput" class="form-control"></select>
       </div>
-      <button type="button" class="bb_btn_primary w-100" id="staffSeatConfirmBtn">Confirm &amp; Issue PIN</button>
+      <button type="button" class="bb_btn_primary w-100" id="staffSeatConfirmBtn">Confirm &amp; Generate Session QR</button>
     </div>
   </div>
 
@@ -301,6 +290,6 @@
     </div>
   </div>
 
-  <script src="{% static 'cafe/js/staff.js' %}?v=5"></script>
+  <script src="{% static 'cafe/js/staff.js' %}?v=6"></script>
 </body>
 </html>

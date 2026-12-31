@@ -4509,7 +4509,8 @@ class Phase18CFloorApiAndConcurrencyTests(TransactionTestCase):
 
         my_tbl = c1_cl.get(reverse("api_v1:my_table")).json()
         self.assertTrue(my_tbl["active"])
-        self.assertEqual(len(my_tbl["session"]["orders"]), 2)
+        # Shared-session privacy: c1 only sees their own 1 order in My Table (not c2's order)
+        self.assertEqual(len(my_tbl["session"]["orders"]), 1)
 
         # Service request & duplicate prevention
         w1 = c1_cl.post(
@@ -5162,3 +5163,203 @@ class Phase19SmartStaffOperationsTests(TestCase):
             200,
         )
         self.assertTrue(FloorActivityLog.objects.filter(action="EXCEPTION_OVERRIDE", table=t4).exists())
+
+
+class Phase19FPinFreeSessionQrTests(TestCase):
+    """Phase 19F: PIN-free dynamic session QR authorization, group join, hold exclusivity, and token invalidation."""
+
+    def setUp(self):
+        from cafe.models import StaffMember
+
+        call_command("seed_cafe_data")
+        User = get_user_model()
+        self.cust1_user = User.objects.create_user(
+            username="cust19f1@bloomandbitecafe.in",
+            email="cust19f1@bloomandbitecafe.in",
+            password="StrongPassword!123",
+        )
+        self.cust1 = Customer.objects.create(
+            user=self.cust1_user,
+            customer_code="C-19F1",
+            full_name="Cust 19F 1",
+            phone_no="9876519101",
+            address="Ahmedabad",
+        )
+        self.cust2_user = User.objects.create_user(
+            username="cust19f2@bloomandbitecafe.in",
+            email="cust19f2@bloomandbitecafe.in",
+            password="StrongPassword!123",
+        )
+        self.cust2 = Customer.objects.create(
+            user=self.cust2_user,
+            customer_code="C-19F2",
+            full_name="Cust 19F 2",
+            phone_no="9876519102",
+            address="Ahmedabad",
+        )
+        self.staff_user = User.objects.create_user(
+            username="staff19f@bloomandbitecafe.in",
+            email="staff19f@bloomandbitecafe.in",
+            password="StaffStrong!12345",
+        )
+        StaffMember.objects.create(
+            user=self.staff_user,
+            staff_code="STF-19F",
+            full_name="Staff 19F",
+            role=StaffMember.Role.SUPERVISOR,
+            is_active=True,
+        )
+
+    def test_pin_free_session_qr_group_join_hold_exclusivity_and_invalidation(self):
+        from cafe.models import DiningSession, MenuItem
+
+        t2 = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        t2.ensure_qr_token()
+
+        # 1. Permanent table QR identifies table only (never authorizes)
+        anon_cl = Client()
+        id_res = anon_cl.get(reverse("api_v1:floor_identify") + f"?table_qr={t2.qr_token}")
+        self.assertEqual(id_res.status_code, 200)
+        self.assertEqual(id_res.json()["table_label"], t2.table_label)
+
+        # 2. Staff seats table -> generates unique session_qr_token (no PIN needed)
+        s_cl = Client()
+        s_cl.force_login(self.staff_user)
+        s_cl.get(reverse("api_v1:auth_csrf"))
+        s_csrf = s_cl.cookies["csrftoken"].value
+
+        seat_res = s_cl.post(
+            reverse("api_v1:staff_table_seat", args=[t2.id]),
+            data={"guest_count": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        self.assertEqual(seat_res.status_code, 201)
+        sess_qr = seat_res.json()["session_qr_token"]
+        sess_id = seat_res.json()["id"]
+        self.assertTrue(sess_qr)
+
+        # 3. Customer 1 joins via session_qr without PIN & places order; Friend (Customer 2) joins too
+        c1 = Client()
+        c1.force_login(self.cust1_user)
+        c1.get(reverse("api_v1:auth_csrf"))
+        c1_csrf = c1.cookies["csrftoken"].value
+
+        j1 = c1.post(
+            reverse("api_v1:floor_session_join"),
+            data={"session_qr": sess_qr},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(j1.status_code, 200)
+        self.assertEqual(j1.json()["id"], sess_id)
+
+        c2 = Client()
+        c2.force_login(self.cust2_user)
+        c2.get(reverse("api_v1:auth_csrf"))
+        c2_csrf = c2.cookies["csrftoken"].value
+
+        j2 = c2.post(
+            reverse("api_v1:floor_session_join"),
+            data={"session_qr": sess_qr},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(j2.status_code, 200)
+
+        item = MenuItem.objects.filter(is_available=True).first()
+        ord_res = c2.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": t2.id,
+                "dining_session_id": sess_id,
+                "payment_method": "CASH",
+                "masked_details": "Cash at Counter",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c2_csrf,
+        )
+        self.assertEqual(ord_res.status_code, 201)
+        c2_order_id = ord_res.json()["id"]
+
+        # Shared-session privacy: Customer 1 must NOT see Customer 2's private order/receipt in My Table or Order APIs
+        c1_mt = c1.get(reverse("api_v1:my_table"))
+        self.assertEqual(c1_mt.status_code, 200)
+        c1_order_ids = [o["id"] for o in c1_mt.json()["session"]["orders"]]
+        self.assertNotIn(c2_order_id, c1_order_ids)
+        self.assertIn(c1.get(reverse("api_v1:order_detail", args=[c2_order_id])).status_code, (403, 404))
+        self.assertIn(c1.get(reverse("api_v1:order_receipt", args=[c2_order_id])).status_code, (403, 404))
+
+        # QR regeneration invalidates old token & issues working new token
+        rot_res = s_cl.post(reverse("api_v1:staff_table_regen_qr", args=[t2.id]), HTTP_X_CSRFTOKEN=s_csrf)
+        self.assertEqual(rot_res.status_code, 200)
+        new_qr = rot_res.json()["session_qr_token"]
+        self.assertNotEqual(new_qr, sess_qr)
+        self.assertEqual(
+            c1.post(
+                reverse("api_v1:floor_session_join"),
+                data={"session_qr": sess_qr},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=c1_csrf,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            c1.post(
+                reverse("api_v1:floor_session_join"),
+                data={"session_qr": new_qr},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=c1_csrf,
+            ).status_code,
+            200,
+        )
+        sess_qr = new_qr
+
+        # Referrer-Policy header prevents ?session_qr= leak to external URLs
+        menu_resp = c1.get(reverse("cafe:menu"))
+        self.assertEqual(menu_resp.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
+
+        # 4. Closing session invalidates session_qr_token & revokes join/order access
+        s_cl.post(
+            reverse("api_v1:staff_table_release", args=[t2.id]),
+            data={"force_exception": True},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=s_csrf,
+        )
+        sess_obj = DiningSession.objects.get(pk=sess_id)
+        self.assertIsNone(sess_obj.session_qr_token)
+        self.assertEqual(
+            c1.post(
+                reverse("api_v1:floor_session_join"),
+                data={"session_qr": sess_qr},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=c1_csrf,
+            ).status_code,
+            400,
+        )
+
+        # 5. Customer hold is exclusive to holding customer (other customer gets 403)
+        t4 = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=4).first()
+        hold_res = c1.post(
+            reverse("api_v1:floor_hold"),
+            data={"table_id": t4.id, "guest_count": 2},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(hold_res.status_code, 201)
+        hold_qr = hold_res.json()["session_qr_token"]
+        self.assertEqual(
+            c2.post(
+                reverse("api_v1:floor_session_join"),
+                data={"session_qr": hold_qr},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=c2_csrf,
+            ).status_code,
+            403,
+        )
+        # Holding customer already has automatic My Table access without QR or PIN
+        mt = c1.get(reverse("api_v1:my_table"))
+        self.assertEqual(mt.status_code, 200)
+        self.assertTrue(mt.json()["active"])

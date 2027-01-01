@@ -252,7 +252,7 @@ class CustomerOrderListCreateView(APIView):
                     dining_session = own_hold
                 elif table.floor_status != CafeTable.FloorStatus.AVAILABLE:
                     raise ConflictError(
-                        detail=f"{table.table_label} is currently {table.floor_status.lower()}. Join via table QR + PIN or pick another available table.",
+                        detail=f"{table.table_label} is currently {table.floor_status.lower()}. Scan the table's session QR code from staff or pick another available table.",
                         code="table_unavailable",
                     )
 

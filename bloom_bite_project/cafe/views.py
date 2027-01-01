@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.urls import reverse
 
 from cafe.api.permissions import IsCafeAdmin, IsCafeStaff
@@ -35,7 +36,82 @@ def _render_cafe_staff(request, template_name, context=None):
 
 
 def home(request):
-    return render(request, "cafe/home.html")
+    from cafe.models import Coupon
+
+    now = timezone.now()
+    active_coupons = list(
+        Coupon.objects.filter(
+            is_active=True,
+            valid_from__lte=now,
+            valid_until__gte=now,
+        )
+        .prefetch_related("categories", "items")
+        .order_by("-updated_at", "-id")[:2]
+    )
+    fallback_images = [
+        "cafe/images/coffee-cappuccino.jpg",
+        "cafe/images/tea-masala-chai.jpg",
+    ]
+    dynamic_offers = []
+    for idx, c in enumerate(active_coupons):
+        if c.discount_type == Coupon.DiscountType.PERCENT:
+            val_str = f"{c.discount_value.normalize():f}".rstrip("0").rstrip(".")
+            badge_main = f"{val_str}%"
+        else:
+            val_str = f"{c.discount_value.normalize():f}".rstrip("0").rstrip(".")
+            badge_main = f"₹{val_str}"
+
+        cats = list(c.categories.all())
+        items = list(c.items.all())
+        image_path = fallback_images[idx % len(fallback_images)]
+        anchor = ""
+        cta_label = f"Use Code: {c.code}"
+        if c.scope == Coupon.Scope.CATEGORY and cats:
+            anchor = f"#{cats[0].slug}"
+            first_item = cats[0].items.filter(is_available=True).first()
+            if first_item and first_item.image_path:
+                image_path = first_item.image_path.lstrip("/").removeprefix("static/")
+        elif c.scope == Coupon.Scope.ITEM and items:
+            if items[0].image_path:
+                image_path = items[0].image_path.lstrip("/").removeprefix("static/")
+            if items[0].category_id:
+                anchor = f"#{items[0].category.slug}"
+
+        dynamic_offers.append(
+            {
+                "title": c.description or f"Promo Code {c.code}",
+                "badge_main": badge_main,
+                "image_path": image_path,
+                "anchor": anchor,
+                "cta_label": cta_label,
+                "code": c.code,
+            }
+        )
+
+    default_showcase = [
+        {
+            "title": "Morning Coffee Pairing",
+            "badge_main": "20%",
+            "image_path": "cafe/images/coffee-cappuccino.jpg",
+            "anchor": "#coffee",
+            "cta_label": "View Coffee",
+            "code": "",
+        },
+        {
+            "title": "Evening Chai & Bites",
+            "badge_main": "15%",
+            "image_path": "cafe/images/tea-masala-chai.jpg",
+            "anchor": "#tea",
+            "cta_label": "View Beverages",
+            "code": "",
+        },
+    ]
+    for fallback in default_showcase:
+        if len(dynamic_offers) >= 2:
+            break
+        dynamic_offers.append(fallback)
+
+    return render(request, "cafe/home.html", {"dynamic_offers": dynamic_offers})
 
 
 def menu(request):

@@ -5363,3 +5363,97 @@ class Phase19FPinFreeSessionQrTests(TestCase):
         mt = c1.get(reverse("api_v1:my_table"))
         self.assertEqual(mt.status_code, 200)
         self.assertTrue(mt.json()["active"])
+
+    def test_no_automatic_release_of_occupied_tables(self):
+        """Occupied/paid tables never auto-release on timer, order complete, payment confirm, or Finish Dining."""
+        from cafe.floor_state import (
+            activate_walkin_session,
+            confirm_table_cleaned,
+            reconcile_expired_holds,
+        )
+        from cafe.models import DiningSession, MenuItem, Payment
+
+        t2 = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        sess, _ = activate_walkin_session(t2.id, guest_count=2, assigned_by=self.staff_user, customer=self.cust1)
+
+        # Even if session started 6 hours ago, reconcile_expired_holds never releases an OCCUPIED table
+        DiningSession.objects.filter(pk=sess.pk).update(started_at=timezone.now() - timedelta(hours=6))
+        reconcile_expired_holds()
+        t2.refresh_from_db()
+        sess.refresh_from_db()
+        self.assertEqual(t2.floor_status, CafeTable.FloorStatus.OCCUPIED)
+        self.assertEqual(sess.status, DiningSession.Status.ACTIVE)
+
+        # Order completion + payment confirmation must NOT release the table
+        c1 = Client()
+        c1.force_login(self.cust1_user)
+        c1.get(reverse("api_v1:auth_csrf"))
+        c1_csrf = c1.cookies["csrftoken"].value
+        item = MenuItem.objects.filter(is_available=True).first()
+        ord_res = c1.post(
+            reverse("api_v1:orders"),
+            data={
+                "service_type": "DINE_IN",
+                "table_id": t2.id,
+                "dining_session_id": sess.id,
+                "payment_method": "CASH",
+                "masked_details": "Cash at Counter",
+                "direct_item": {"menu_item_id": item.id, "quantity": 1},
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(ord_res.status_code, 201)
+        ord_id = ord_res.json()["id"]
+        pay = Payment.objects.get(order_id=ord_id)
+        pay.payment_status = Payment.Status.PAID
+        pay.save()
+
+        s_cl = Client()
+        s_cl.force_login(self.staff_user)
+        s_cl.get(reverse("api_v1:auth_csrf"))
+        s_csrf = s_cl.cookies["csrftoken"].value
+        self.assertEqual(
+            s_cl.patch(
+                reverse("api_v1:staff_order_detail", args=[ord_id]),
+                data={"order_status": "READY"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=s_csrf,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            s_cl.patch(
+                reverse("api_v1:staff_order_detail", args=[ord_id]),
+                data={"order_status": "COMPLETED"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=s_csrf,
+            ).status_code,
+            200,
+        )
+        t2.refresh_from_db()
+        self.assertEqual(t2.floor_status, CafeTable.FloorStatus.OCCUPIED)
+
+        # Customer Finish Dining only notifies staff & sets DEPARTURE_REQUESTED (never releases)
+        dep = c1.post(
+            reverse("api_v1:my_table_service_request"),
+            data={"request_type": "DEPARTURE"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c1_csrf,
+        )
+        self.assertEqual(dep.status_code, 201)
+        t2.refresh_from_db()
+        self.assertEqual(t2.floor_status, CafeTable.FloorStatus.DEPARTURE_REQUESTED)
+
+        # Customer cannot release or mark clean (403); staff cannot skip CLEANING
+        self.assertEqual(c1.post(reverse("api_v1:staff_table_release", args=[t2.id]), HTTP_X_CSRFTOKEN=c1_csrf).status_code, 403)
+        self.assertEqual(c1.post(reverse("api_v1:staff_table_mark_clean", args=[t2.id]), HTTP_X_CSRFTOKEN=c1_csrf).status_code, 403)
+        self.assertEqual(s_cl.post(reverse("api_v1:staff_table_mark_clean", args=[t2.id]), HTTP_X_CSRFTOKEN=s_csrf).status_code, 409)
+
+        # Only staff release -> CLEANING, then staff Mark Clean -> AVAILABLE
+        self.assertEqual(s_cl.post(reverse("api_v1:staff_table_release", args=[t2.id]), HTTP_X_CSRFTOKEN=s_csrf).status_code, 200)
+        t2.refresh_from_db()
+        self.assertEqual(t2.floor_status, CafeTable.FloorStatus.CLEANING)
+        self.assertEqual(s_cl.post(reverse("api_v1:staff_table_mark_clean", args=[t2.id]), HTTP_X_CSRFTOKEN=s_csrf).status_code, 200)
+        t2.refresh_from_db()
+        self.assertEqual(t2.floor_status, CafeTable.FloorStatus.AVAILABLE)

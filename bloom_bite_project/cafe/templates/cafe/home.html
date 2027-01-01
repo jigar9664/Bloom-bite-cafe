@@ -116,6 +116,22 @@
     <section class="offer_section layout_padding-bottom">
       <div class="container">
         <div class="row">
+          {% if dynamic_offers %}
+            {% for offer in dynamic_offers %}
+            <div class="col-6 offer_card_wrap">
+              <div class="box">
+                <div class="img-box">
+                  <img src="{% static offer.image_path %}" alt="{{ offer.title }}" loading="lazy">
+                </div>
+                <div class="detail-box">
+                  <h5>{{ offer.title }}</h5>
+                  <h6><span>{{ offer.badge_main }}</span> Off</h6>
+                  <a href="{% url 'cafe:menu' %}{{ offer.anchor }}">{{ offer.cta_label }}</a>
+                </div>
+              </div>
+            </div>
+            {% endfor %}
+          {% else %}
           <div class="col-6 offer_card_wrap">
             <div class="box">
               <div class="img-box">
@@ -140,6 +156,7 @@
               </div>
             </div>
           </div>
+          {% endif %}
         </div>
       </div>
     </section>

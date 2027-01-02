@@ -1,8 +1,8 @@
 # 3. Complete Data Dictionary (`bloom_bite` MySQL Schema)
 
-## Table Classification (31 Total MySQL Tables)
-The `bloom_bite` MySQL database contains **31 tables** divided clearly into:
-- **21 Application Business & M2M Tables (`cafe_*`):** 19 Django models + 2 Django-managed Many-to-Many join tables (`cafe_coupon_categories`, `cafe_coupon_items`).
+## Table Classification (38 Total MySQL Tables)
+The `bloom_bite` MySQL database contains **38 tables** divided clearly into:
+- **28 Application Business & M2M Tables (`cafe_*`):** 26 Django models + 2 Django-managed Many-to-Many join tables (`cafe_coupon_categories`, `cafe_coupon_items`).
 - **10 Django Framework & Auth System Tables:**
   - Auth/RBAC (`6`): `auth_user`, `auth_group`, `auth_permission`, `auth_group_permissions`, `auth_user_groups`, `auth_user_user_permissions`
   - Django Core (`4`): `django_admin_log`, `django_content_type`, `django_migrations`, `django_session`
@@ -62,8 +62,10 @@ The `bloom_bite` MySQL database contains **31 tables** divided clearly into:
 | Field | Type | Keys / Constraints | Notes |
 | :--- | :--- | :--- | :--- |
 | `id` | BIGINT | PK, Auto | |
-| `table_label` | VARCHAR(30) | UNIQUE | `Table 1`..`Table 6` |
-| `capacity` | SMALLINT UNSIGNED | `>= 1` (`chk_table_capacity_positive`) | `2, 2, 4, 4, 6, 8` |
+| `table_label` | VARCHAR(30) | UNIQUE | `Table 1`..`Table 16` (`16` tables, `40` seats) |
+| `capacity` | SMALLINT UNSIGNED | `>= 1` (`chk_table_capacity_positive`) | `1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4` |
+| `floor_status` | VARCHAR(24) | Indexed | `AVAILABLE`, `HELD`, `OCCUPIED`, `DEPARTURE_REQUESTED`, `CLEANING`, `RESERVED` |
+| `qr_token` | VARCHAR(64) | UNIQUE, nullable | Permanent table ID QR (identification only) |
 | `is_active` | BOOLEAN | Indexed | |
 
 ### 6. `cafe_cart` (`Cart`) & 7. `cafe_cart_item` (`CartItem`)
@@ -139,4 +141,11 @@ The `bloom_bite` MySQL database contains **31 tables** divided clearly into:
 - `cafe_password_reset_token`: `id` (PK), `user_id` (FK `CASCADE`), `token_hash` (UNIQUE `64`), `otp_hash` (`64`), `expires_at` (`db_index`), `resend_available_at`, `attempts` (max 5 cumulative), `is_used` (`db_index`), `created_at`.
 - `cafe_outbound_email`: `id` (PK), `recipient_email` (`db_index`), `email_type` (`40`, `db_index`), `dedupe_key` (UNIQUE `140`), `subject` (`160`), `text_body`, `html_body`, `status` (`PENDING`, `PROCESSING`, `SENT`, `FAILED`, `db_index`), `attempts`, `max_attempts` (`3`), `last_error` (`255`), `next_retry_at` (`db_index`, used for backoff & 5-minute `PROCESSING` lease), `sent_at`, `created_at`, `updated_at`.
 
-> **Schema Totals:** `21` Django `cafe` models (`23` `cafe_*` tables including `cafe_coupon_categories` & `cafe_coupon_items`) + `10` Django framework/auth tables = **`33` total MySQL tables** in `bloom_bite`.
+### 11.8 Smart Floor, Staff, Dining Sessions, Waitlist & Activity Audit Tables
+- `cafe_staff` (`StaffMember`): `id` (PK), `user_id` (OneToOne FK → `auth_user.id`, `CASCADE`, `is_staff=False`), `staff_code` (UNIQUE `20`), `full_name` (`120`), `phone_no` (`20`), `role` (`HOST`, `WAITER`, `RUNNER`, `SUPERVISOR`), `is_active` (`db_index`), `created_at`.
+- `cafe_dining_session` (`DiningSession`): `id` (PK), `session_code` (UNIQUE `24`), `table_id` (FK → `cafe_table.id`, `PROTECT`), `customer_id` (FK nullable `SET_NULL`), `reservation_id` (FK nullable `SET_NULL`), `guest_count` (`>= 1`), `pin_hash` (`64`), `session_qr_token` (UNIQUE nullable `64`, cleared on `CLOSED`/`EXPIRED`), `status` (`HOLD`, `ACTIVE`, `DEPARTURE_REQUESTED`, `CLOSED`, `EXPIRED`), `active_table_lock_id` (UNIQUE nullable BIGINT), `hold_expires_at` (nullable), `held_by_payment` (BOOLEAN), `started_at`, `checked_in_at` (nullable), `departure_requested_at` (nullable), `closed_at` (nullable), `assigned_by_id` (FK nullable `SET_NULL`).
+- `cafe_table_service_request` (`TableServiceRequest`): `id` (PK), `dining_session_id` (FK `CASCADE`), `table_id` (FK `CASCADE`), `customer_id` (FK nullable `SET_NULL`), `request_type` (`WATER`, `ASSISTANCE`, `DEPARTURE`, `CLEANING`), `note` (`255`), `status` (`OPEN`, `ACKNOWLEDGED`, `RESOLVED`), `handled_by_id` (FK nullable `SET_NULL`), `created_at`, `accepted_at` (nullable), `resolved_at` (nullable).
+- `cafe_waitlist_entry` (`WaitlistEntry`): `id` (PK), `waitlist_code` (UNIQUE `24`), `customer_id` (FK nullable `SET_NULL`), `guest_name`, `phone_no`, `party_size` (`>= 1`), `preferred_table_id`, `assigned_table_id`, `status` (`WAITING`, `NOTIFIED`, `SEATED`, `CANCELLED`, `EXPIRED`), `notified_at`, `expires_at`, `created_at`.
+- `cafe_floor_activity_log` (`FloorActivityLog`): `id` (PK), `table_id` (FK `CASCADE`), `dining_session_id` (FK nullable `SET_NULL`), `actor_id` (FK nullable `SET_NULL`), `action` (`32`, `db_index`), `summary` (`255`), `created_at` (`db_index`).
+
+> **Schema Totals:** `26` Django `cafe` models (`28` `cafe_*` tables including `cafe_coupon_categories` & `cafe_coupon_items`) + `10` Django framework/auth tables = **`38` total MySQL tables** in `bloom_bite`.

@@ -22,6 +22,7 @@ erDiagram
     CAFE_DINING_SESSION ||--o{ CAFE_ORDER : "links"
     CAFE_DINING_SESSION ||--o{ CAFE_TABLE_SERVICE_REQUEST : "tracks"
     CAFE_CUSTOMER ||--o{ CAFE_WAITLIST_ENTRY : "queues"
+    CAFE_TABLE ||--o{ CAFE_FLOOR_ACTIVITY_LOG : "audits"
     AUTH_USER ||--o{ CAFE_NOTIFICATION : "receives"
     AUTH_USER ||--o{ CAFE_PASSWORD_RESET_TOKEN : "resets password via OTP"
     CAFE_PENDING_REGISTRATION ||--o{ CAFE_CUSTOMER : "promotes on OTP verify"

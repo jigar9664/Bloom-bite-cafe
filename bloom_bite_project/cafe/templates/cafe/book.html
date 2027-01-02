@@ -3,7 +3,7 @@
 
 {% block title %}Events &amp; Table Booking | Bloom &amp; Bite Cafe{% endblock %}
 {% block meta_keywords %}Bloom & Bite Cafe event booking, table reservation, birthday celebration Ahmedabad{% endblock %}
-{% block meta_description %}Book a cafe table or special event at Bloom & Bite Cafe. Frontend demonstration only.{% endblock %}
+{% block meta_description %}Book a cafe table or special event at Bloom &amp; Bite Cafe across 16 tables (40 seats) in Ahmedabad.{% endblock %}
 
 {% block content %}
     <section class="book_section layout_padding">
@@ -48,12 +48,20 @@
                     <label for="bookTime">Time (8:00 AM – 10:30 PM)</label>
                     <select id="bookTime" name="time" class="form-control nice-select wide" required>
                       <option value="" disabled selected>Select time</option>
+                      <option value="08:00">8:00 AM</option>
                       <option value="09:00">9:00 AM</option>
+                      <option value="10:00">10:00 AM</option>
                       <option value="11:00">11:00 AM</option>
+                      <option value="12:00">12:00 PM</option>
                       <option value="13:00">1:00 PM</option>
+                      <option value="14:00">2:00 PM</option>
+                      <option value="15:00">3:00 PM</option>
                       <option value="16:00">4:00 PM</option>
+                      <option value="17:00">5:00 PM</option>
                       <option value="18:00">6:00 PM</option>
+                      <option value="19:00">7:00 PM</option>
                       <option value="20:00">8:00 PM</option>
+                      <option value="21:00">9:00 PM</option>
                     </select>
                   </div>
                   <div class="col-sm-4 form-group">
@@ -62,8 +70,13 @@
                       <option value="" disabled selected>Select</option>
                       <option value="1">1 Guest (Solo)</option>
                       <option value="2">2 Guests</option>
+                      <option value="3">3 Guests</option>
                       <option value="4">4 Guests</option>
+                      <option value="8">8 Guests (Full Lounge)</option>
+                      <option value="12">12 Guests (Full Lounge)</option>
                       <option value="16">16 Guests (Full Lounge)</option>
+                      <option value="20">20 Guests (Full Lounge)</option>
+                      <option value="30">30 Guests (Full Lounge)</option>
                       <option value="40">40 Guests (Full Lounge Max)</option>
                     </select>
                   </div>
@@ -115,8 +128,7 @@
             <div class="visit_meta">
               <p><i class="fa fa-map-marker" aria-hidden="true"></i> Khokhra, Maninagar, Ahmedabad - 380008, Gujarat</p>
               <p><i class="fa fa-clock-o" aria-hidden="true"></i> Open everyday, 8:00 AM to 10:30 PM</p>
-              <p><i class="fa fa-phone" aria-hidden="true"></i> +91 79 2293 0000 (Sample)</p>
-              <p><i class="fa fa-envelope" aria-hidden="true"></i> hello@bloomandbitecafe.in</p>
+              <p><i class="fa fa-envelope" aria-hidden="true"></i> <a href="mailto:bloomandbitecafe@gmail.com">bloomandbitecafe@gmail.com</a></p>
             </div>
 
             <div class="saved_bookings_wrap">
@@ -131,50 +143,8 @@
           <p>Choose a package below to pre-fill your booking request. All prices in &#8377;.</p>
         </div>
 
-        <div class="packages_grid">
-          <div class="package_card">
-            <h5>Classic Cafe Table</h5>
-            <div class="package_price">&#8377;0 <span>60 mins</span></div>
-            <ul>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Reserved dine-in seating</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 8 guests (table capacities 2–8)</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Pay only for menu items ordered</li>
-            </ul>
-            <button type="button" class="bb_btn_primary w-100" data-select-package="Classic Cafe Table">Select Package</button>
-          </div>
-
-          <div class="package_card">
-            <h5>Celebration Setup</h5>
-            <div class="package_price">&#8377;1,499 <span>120 mins</span></div>
-            <ul>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Decorated corner table</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 6 guests &middot; 4 welcome drinks</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Warm brownie platter included</li>
-            </ul>
-            <button type="button" class="bb_btn_primary w-100" data-select-package="Celebration Setup">Select Package</button>
-          </div>
-
-          <div class="package_card">
-            <h5>Group Coffee Bar</h5>
-            <div class="package_price">&#8377;2,999 <span>120 mins</span></div>
-            <ul>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Up to 8 guests</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> 8 drinks of choice (hot or iced)</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Shared snacks &amp; puffs board</li>
-            </ul>
-            <button type="button" class="bb_btn_primary w-100" data-select-package="Group Coffee Bar">Select Package</button>
-          </div>
-
-          <div class="package_card">
-            <h5>Full Lounge Booking</h5>
-            <div class="package_price">&#8377;7,999 <span>180 mins</span></div>
-            <ul>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Private full cafe up to 26 guests</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Curated coffee &amp; bakery spread</li>
-              <li><i class="fa fa-check" aria-hidden="true"></i> Dedicated cafe host service</li>
-            </ul>
-            <button type="button" class="bb_btn_primary w-100" data-select-package="Full Lounge Booking">Select Package</button>
-          </div>
+        <div class="packages_grid" id="bookPackagesGrid" aria-live="polite">
+          <div class="text-muted py-3">Loading live event packages from database...</div>
         </div>
       </div>
     </section>

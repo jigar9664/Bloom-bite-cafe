@@ -5457,3 +5457,100 @@ class Phase19FPinFreeSessionQrTests(TestCase):
         self.assertEqual(s_cl.post(reverse("api_v1:staff_table_mark_clean", args=[t2.id]), HTTP_X_CSRFTOKEN=s_csrf).status_code, 200)
         t2.refresh_from_db()
         self.assertEqual(t2.floor_status, CafeTable.FloorStatus.AVAILABLE)
+
+
+class Phase20ConsistencyAndSecurityTests(TransactionTestCase):
+    """Phase 20: Login redirect validation, template consistency, and 16-table full-capacity concurrent orders."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+
+    def test_login_redirect_validation_and_template_consistency(self):
+        cl = Client()
+        # Open redirect & cross-portal redirect blocked on /portal/login/ and /staff/login/
+        adm_evil = cl.get(reverse("cafe:admin_login") + "?next=//evil.com")
+        self.assertContains(adm_evil, 'data-next-url="/portal/"')
+        adm_cross = cl.get(reverse("cafe:admin_login") + "?next=/staff/")
+        self.assertContains(adm_cross, 'data-next-url="/portal/"')
+
+        stf_evil = cl.get(reverse("cafe:staff_login") + "?next=//evil.com")
+        self.assertContains(stf_evil, 'data-next-url="/staff/"')
+        stf_cross = cl.get(reverse("cafe:staff_login") + "?next=/portal/")
+        self.assertContains(stf_cross, 'data-next-url="/staff/"')
+
+        # Book page & event-packages API reflect 16-table / 40-seat capacities
+        book_resp = cl.get(reverse("cafe:book"))
+        self.assertEqual(book_resp.status_code, 200)
+        self.assertContains(book_resp, 'id="bookPackagesGrid"')
+        self.assertNotContains(book_resp, "2293 0000")
+        pkg_resp = cl.get(reverse("api_v1:event_packages"))
+        self.assertEqual(pkg_resp.status_code, 200)
+        pkgs = {p["name"]: p for p in pkg_resp.json()}
+        self.assertEqual(pkgs["Classic Cafe Table"]["max_guests"], 4)
+        self.assertEqual(pkgs["Full Lounge Booking"]["max_guests"], 40)
+
+        # Base footer & home page have PIN-free QR steps, no fictional testimonials, no Demo label, no href="#"
+        home_resp = cl.get(reverse("cafe:home"))
+        self.assertNotContains(home_resp, "Admin Portal (Demo)")
+        self.assertNotContains(home_resp, 'href="#"')
+        self.assertNotContains(home_resp, "Ananya Patel")
+        self.assertNotContains(home_resp, "2293 0000")
+        self.assertContains(home_resp, "Scan Session QR or Select Seat")
+
+    def test_all_16_tables_occupied_and_concurrent_orders(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import close_old_connections
+        from cafe.floor_state import activate_walkin_session, recommend_smallest_fit_table
+        from cafe.models import MenuItem, StaffMember
+
+        User = get_user_model()
+        staff_user = User.objects.create_user(username="stf20@bloomandbitecafe.in", email="stf20@bloomandbitecafe.in", password="StaffStrong!12345")
+        StaffMember.objects.create(user=staff_user, staff_code="STF-20", full_name="Staff 20", role=StaffMember.Role.SUPERVISOR, is_active=True)
+
+        tables = list(CafeTable.objects.filter(is_active=True).order_by("id"))
+        self.assertEqual(len(tables), 16)
+        self.assertEqual(sum(t.capacity for t in tables), 40)
+
+        sessions = []
+        customers = []
+        for idx, tbl in enumerate(tables, start=1):
+            u = User.objects.create_user(username=f"c20_{idx}@bloomandbitecafe.in", email=f"c20_{idx}@bloomandbitecafe.in", password="StrongPassword!123")
+            c = Customer.objects.create(user=u, customer_code=f"C-20-{idx}", full_name=f"Guest {idx}", phone_no=f"9876520{idx:03d}", address="Ahmedabad")
+            sess, _ = activate_walkin_session(tbl.id, guest_count=tbl.capacity, customer=c, assigned_by=staff_user)
+            sessions.append((tbl, sess, u))
+            customers.append(c)
+
+        # All 16 tables occupied -> smallest-fit recommendation returns None
+        self.assertIsNone(recommend_smallest_fit_table(1))
+        self.assertEqual(CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.OCCUPIED).count(), 16)
+
+        item = MenuItem.objects.filter(is_available=True).first()
+
+        def place_order(entry):
+            close_old_connections()
+            tbl, sess, u = entry
+            c_cl = Client()
+            c_cl.force_login(u)
+            c_cl.get(reverse("api_v1:auth_csrf"))
+            csrf = c_cl.cookies["csrftoken"].value
+            res = c_cl.post(
+                reverse("api_v1:orders"),
+                data={
+                    "service_type": "DINE_IN",
+                    "table_id": tbl.id,
+                    "dining_session_id": sess.id,
+                    "payment_method": "CASH",
+                    "masked_details": "Cash at Counter",
+                    "direct_item": {"menu_item_id": item.id, "quantity": 1},
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            close_old_connections()
+            return res.status_code
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = list(pool.map(place_order, sessions))
+
+        self.assertEqual(statuses, [201] * 16)
+        self.assertEqual(Order.objects.count(), 16)

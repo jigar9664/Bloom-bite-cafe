@@ -171,8 +171,8 @@
         <div class="steps_grid">
           <div class="step_card">
             <div class="step_num">01</div>
-            <h5>Choose a Seat</h5>
-            <p>Settle into any table inside the cafe or pick Counter Pickup at checkout.</p>
+            <h5>Scan Session QR or Select Seat</h5>
+            <p>Scan your table's dynamic Session QR from staff (no PIN needed) or pick an available table / Counter Pickup at checkout.</p>
           </div>
           <div class="step_card">
             <div class="step_num">02</div>
@@ -181,13 +181,13 @@
           </div>
           <div class="step_card">
             <div class="step_num">03</div>
-            <h5>Pay at Checkout</h5>
-            <p>Select your table number and pay via UPI, Card, or Cash at the counter.</p>
+            <h5>Order &amp; Pay</h5>
+            <p>Order repeatedly from My Table and pay via Razorpay Test Mode (UPI/Card/Netbanking) or Cash at Counter.</p>
           </div>
           <div class="step_card">
             <div class="step_num">04</div>
             <h5>Freshly Served</h5>
-            <p>Track order status from Preparing to Ready inside your Account panel.</p>
+            <p>Track Preparing &rarr; Ready live, request water or staff anytime, and tap Finish Dining when ready to leave.</p>
           </div>
         </div>
       </div>
@@ -258,46 +258,17 @@
       </div>
     </section>
 
-    <!-- testimonials & customer feedback section -->
+    <!-- genuine approved customer reviews section -->
     <section class="client_section layout_padding-bottom">
       <div class="container">
         <div class="heading_container heading_center">
           <h2>Customer Reviews &amp; Feedback</h2>
-        </div>
-        <div class="carousel-wrap row">
-          <div class="owl-carousel client_owl-carousel">
-            <div class="item">
-              <div class="box">
-                <div class="detail-box">
-                  <p>
-                    Cappuccino microfoam is always silky and the chocolate croissant arrives warm every single time. Easily our favourite calm weekend cafe.
-                  </p>
-                  <h6>Ananya Patel</h6>
-                  <p class="guest_role">Regular Guest</p>
-                </div>
-                <div class="img-box">
-                  <img src="{% static 'cafe/images/client1.jpg' %}" alt="Ananya Patel" loading="lazy">
-                </div>
-              </div>
-            </div>
-            <div class="item">
-              <div class="box">
-                <div class="detail-box">
-                  <p>
-                    Simple online menu browsing, transparent &#8377; pricing, and great masala chai alongside specialty coffee. Ideal for college meetups.
-                  </p>
-                  <h6>Rohan Mehta</h6>
-                  <p class="guest_role">Cafe Guest</p>
-                </div>
-                <div class="img-box">
-                  <img src="{% static 'cafe/images/client2.jpg' %}" alt="Rohan Mehta" loading="lazy">
-                </div>
-              </div>
-            </div>
-          </div>
+          <p class="text-muted">Verified reviews from completed Bloom &amp; Bite Cafe orders.</p>
         </div>
 
-        <div id="submittedFeedbackList" class="submitted_feedback_list"></div>
+        <div id="submittedFeedbackList" class="submitted_feedback_list">
+          <p class="text-center text-muted mb-0">Loading verified customer reviews...</p>
+        </div>
 
         <div class="feedback_form_wrap">
           <h3>Share Your Feedback</h3>

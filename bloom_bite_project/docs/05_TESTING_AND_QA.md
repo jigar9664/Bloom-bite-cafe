@@ -1,14 +1,20 @@
 # 5. Testing, QA & Performance Verification
 
-## 14. Automated Test Suite (69/69 Passing)
+## 14. Automated Test Suite (71/71 Passing)
 
 Executed via `python manage.py test cafe --noinput` against isolated MySQL
-`test_bloom_bite` (`Ran 69 tests in 24.420s — OK`), covering all Phase 1–19F security,
+`test_bloom_bite` (`Ran 71 tests in 26.098s — OK`), covering all Phase 1–20 security,
 concurrency, email OTP, queue leasing, smart floor management, PIN-free dynamic
 session QR authorization, shared-session order privacy, no-auto-release occupied
-table safeguards, `Referrer-Policy` header, role-based permissions, table
-transfers, automatic waitlist offers, unpaid cash & online payment table-close
+table safeguards, `Referrer-Policy` header, login redirect validation, 16-table
+full-capacity concurrent ordering (`16/16` atomic `201`), role-based permissions,
+table transfers, automatic waitlist offers, unpaid cash & online payment table-close
 guards, and supervisor exception overrides.
+
+All Customer (`5` pages), Staff (`/staff/`), and Admin (`11` routes) views were
+additionally verified across all 5 viewports (`375×812`, `768×1024`, `1024×768`,
+`1440×900`, `1920×1080`) in Playwright Chromium (`0` console/page/HTTP errors,
+`<= 1 px` horizontal overflow).
 
 | Test Class                                   | Count | Key Verified Scenarios                                                                                                                                      |
 | :------------------------------------------- | :---- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |

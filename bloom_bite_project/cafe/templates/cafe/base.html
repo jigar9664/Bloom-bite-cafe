@@ -100,17 +100,13 @@
           <div class="footer_contact">
             <h4>Contact Us</h4>
             <div class="contact_link_box">
-              <a href="{% url 'cafe:book' %}">
+              <a href="https://maps.google.com/?q=Khokhra+Maninagar+Ahmedabad+380008" target="_blank" rel="noopener noreferrer">
                 <i class="fa fa-map-marker" aria-hidden="true"></i>
                 <span>Khokhra, Maninagar, Ahmedabad - 380008</span>
               </a>
-              <a href="tel:+917922930000">
-                <i class="fa fa-phone" aria-hidden="true"></i>
-                <span>+91 79 2293 0000 (Sample)</span>
-              </a>
-              <a href="mailto:hello@bloomandbitecafe.in">
+              <a href="mailto:bloomandbitecafe@gmail.com">
                 <i class="fa fa-envelope" aria-hidden="true"></i>
-                <span>hello@bloomandbitecafe.in</span>
+                <span>bloomandbitecafe@gmail.com</span>
               </a>
             </div>
           </div>
@@ -122,9 +118,9 @@
               A welcoming cafe with convenient digital service: menu browsing, cart ordering, table and event bookings, and feedback in one place.
             </p>
             <div class="footer_social">
-              <a href="#" aria-label="Facebook"><i class="fa fa-facebook" aria-hidden="true"></i></a>
-              <a href="#" aria-label="Instagram"><i class="fa fa-instagram" aria-hidden="true"></i></a>
-              <a href="#" aria-label="WhatsApp"><i class="fa fa-whatsapp" aria-hidden="true"></i></a>
+              <a href="https://maps.google.com/?q=Khokhra+Maninagar+Ahmedabad+380008" target="_blank" rel="noopener noreferrer" aria-label="Directions on Google Maps"><i class="fa fa-map-marker" aria-hidden="true"></i></a>
+              <a href="mailto:bloomandbitecafe@gmail.com" aria-label="Email Bloom and Bite Cafe"><i class="fa fa-envelope" aria-hidden="true"></i></a>
+              <a href="{% url 'cafe:book' %}" aria-label="Book a Table or Event"><i class="fa fa-calendar" aria-hidden="true"></i></a>
             </div>
           </div>
         </div>
@@ -138,7 +134,8 @@
         <p>
           &copy; <span id="displayYear"></span> Bloom &amp; Bite Cafe Management. Dine-in only &middot; Prices in &#8377; (INR).
           <a href="{% url 'cafe:faq' %}" class="footer_admin_link">FAQ</a>
-          <a href="{% url 'cafe:admin_portal' %}" class="footer_admin_link">Admin Portal (Demo)</a>
+          <a href="{% url 'cafe:staff_portal' %}" class="footer_admin_link mr-3">Staff Portal</a>
+          <a href="{% url 'cafe:admin_portal' %}" class="footer_admin_link">Admin Portal</a>
         </p>
         <p class="footer_credit_line">
           Prajapati Jigar R. (337), Prajapati Naimish M. (338), Desai Krunal H. (341) &mdash; BCA Sem V, Gujarat University
@@ -187,7 +184,7 @@
     window.BB_STATIC_IMAGES_URL = "{% static 'cafe/images/' %}";
   </script>
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=33"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=36"></script>
   {% block extra_scripts %}{% endblock %}
 </body>
 

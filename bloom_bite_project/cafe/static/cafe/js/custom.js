@@ -410,23 +410,136 @@
             return Promise.resolve(currentCart);
         }
         return fetch("/api/v1/cart/", { credentials: "same-origin" })
-            .then(function (res) { return res.ok ? res.json() : { items: [], item_count: 0, subtotal_amount: "0.00" }; })
+            .then(function (res) {
+                if (!res.ok) { return currentCart; }
+                return res.json();
+            })
             .then(function (data) {
-                currentCart = data;
+                currentCart = data || currentCart;
                 updateCartBadge();
-                return data;
+                return currentCart;
             })
             .catch(function () {
-                currentCart = { items: [], item_count: 0, subtotal_amount: "0.00" };
                 updateCartBadge();
                 return currentCart;
             });
     }
 
+    function formatTime12h(mins) {
+        var h24 = Math.floor(mins / 60);
+        var m = mins % 60;
+        var ampm = h24 >= 12 ? "PM" : "AM";
+        var h12 = h24 % 12 || 12;
+        return h12 + ":" + (m < 10 ? "0" : "") + m + " " + ampm;
+    }
+
+    function formatTime24h(mins) {
+        var h = Math.floor(mins / 60);
+        var m = mins % 60;
+        return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+    }
+
+    function findPackageByName(name) {
+        for (var i = 0; i < eventPackages.length; i++) {
+            if (eventPackages[i].name === name) {
+                return eventPackages[i];
+            }
+        }
+        return null;
+    }
+
+    function syncBookingOptionsForPackage() {
+        var $pkgSel = $("#bookPackage");
+        var $timeSel = $("#bookTime");
+        var $guestSel = $("#bookGuests");
+        if (!$pkgSel.length || !$timeSel.length || !$guestSel.length) { return; }
+
+        var pkg = findPackageByName($pkgSel.val()) || (eventPackages && eventPackages[0]) || null;
+        var duration = pkg ? Number(pkg.default_duration_minutes || 60) : 60;
+        var maxGuests = pkg ? Number(pkg.max_guests || 4) : 4;
+
+        // Opening hours: 08:00 (480m) to 22:30 (1350m) IST
+        var openMins = 8 * 60;
+        var closeMins = 22 * 60 + 30;
+        var lastStart = closeMins - duration;
+        var prevTime = $timeSel.val();
+        var timeOpts = '<option value="" disabled' + (prevTime ? '' : ' selected') + '>Select time</option>';
+        for (var t = openMins; t <= lastStart; t += 60) {
+            var val24 = formatTime24h(t);
+            timeOpts += '<option value="' + val24 + '"' + (prevTime === val24 ? ' selected' : '') + '>' + formatTime12h(t) + '</option>';
+        }
+        $timeSel.html(timeOpts);
+
+        var prevGuest = Number($guestSel.val() || 0);
+        var guestCounts = [];
+        for (var g = 1; g <= Math.min(4, maxGuests); g++) { guestCounts.push(g); }
+        if (maxGuests > 4) {
+            [8, 12, 16, 20, 24, 30, 36, 40].forEach(function (n) {
+                if (n <= maxGuests && guestCounts.indexOf(n) === -1) { guestCounts.push(n); }
+            });
+            if (guestCounts.indexOf(maxGuests) === -1) { guestCounts.push(maxGuests); }
+        }
+        var guestOpts = '<option value="" disabled' + (prevGuest && prevGuest <= maxGuests ? '' : ' selected') + '>Select</option>';
+        guestCounts.forEach(function (cnt) {
+            var label = cnt === 1 ? "1 Guest (Solo)" : (cnt + " Guests" + (pkg && pkg.is_full_lounge && cnt > 4 ? " (Full Lounge)" : ""));
+            guestOpts += '<option value="' + cnt + '"' + (prevGuest === cnt ? ' selected' : '') + '>' + label + '</option>';
+        });
+        $guestSel.html(guestOpts);
+
+        if (typeof $.fn.niceSelect === "function") {
+            $timeSel.niceSelect("update");
+            $guestSel.niceSelect("update");
+        }
+    }
+
+    function renderBookingPackagesAndOptions() {
+        var $grid = $("#bookPackagesGrid");
+        var $pkgSel = $("#bookPackage");
+        if ($pkgSel.length && eventPackages.length) {
+            var cur = $pkgSel.val();
+            $pkgSel.html(eventPackages.map(function (pkg) {
+                return '<option value="' + esc(pkg.name) + '"' + (cur === pkg.name ? ' selected' : '') + '>' + esc(pkg.name) + '</option>';
+            }).join(""));
+            if (typeof $.fn.niceSelect === "function") { $pkgSel.niceSelect("update"); }
+        }
+        if ($grid.length) {
+            if (!eventPackages.length) {
+                $grid.html('<div class="text-muted py-3">Unable to load event packages right now. Please refresh.</div>');
+            } else {
+                $grid.html(eventPackages.map(function (pkg) {
+                    var priceNum = Number(pkg.price || 0);
+                    var priceText = priceNum <= 0 ? "&#8377;0" : formatINR(priceNum);
+                    var capLabel = pkg.is_full_lounge
+                        ? ("Private 16-table cafe up to " + pkg.max_guests + " guests")
+                        : ("Up to " + pkg.max_guests + " guests");
+                    return '' +
+                        '<div class="package_card">' +
+                        '  <h5>' + esc(pkg.name) + '</h5>' +
+                        '  <div class="package_price">' + priceText + ' <span>' + esc(pkg.default_duration_minutes) + ' mins</span></div>' +
+                        '  <ul>' +
+                        '    <li><i class="fa fa-check" aria-hidden="true"></i> ' + esc(capLabel) + '</li>' +
+                        '    <li><i class="fa fa-check" aria-hidden="true"></i> ' + esc(pkg.description || "In-cafe reservation package") + '</li>' +
+                        '  </ul>' +
+                        '  <button type="button" class="bb_btn_primary w-100" data-select-package="' + esc(pkg.name) + '">Select Package</button>' +
+                        '</div>';
+                }).join(""));
+            }
+        }
+        syncBookingOptionsForPackage();
+    }
+
     function fetchEventPackages() {
         return apiRequest("GET", "/api/v1/event-packages/")
-            .then(function (data) { eventPackages = data || []; return eventPackages; })
-            .catch(function () { eventPackages = []; return []; });
+            .then(function (data) {
+                eventPackages = data || [];
+                renderBookingPackagesAndOptions();
+                return eventPackages;
+            })
+            .catch(function () {
+                eventPackages = [];
+                renderBookingPackagesAndOptions();
+                return [];
+            });
     }
 
     function fetchCustomerBookings() {
@@ -3726,13 +3839,17 @@
                 });
         });
 
-        // Lightweight customer notification polling (pauses when tab is hidden)
+        // Lightweight customer notification polling (pauses when tab is hidden, non-overlapping)
+        var isPollingCustNotif = false;
         window.setInterval(function () {
-            if (currentUser && !document.hidden) {
+            if (currentUser && !document.hidden && !isPollingCustNotif) {
+                isPollingCustNotif = true;
                 fetchCustomerNotifications().then(function () {
                     if ($("#bbNotificationsOverlay").hasClass("is-open")) {
                         renderNotificationsDrawer();
                     }
+                }).finally(function () {
+                    isPollingCustNotif = false;
                 });
             }
         }, 20000);
@@ -3783,15 +3900,6 @@
             searchDebounceTimer = setTimeout(applyMenuFilter, 150);
         });
 
-        function findPackageByName(name) {
-            for (var i = 0; i < eventPackages.length; i++) {
-                if (eventPackages[i].name === name) {
-                    return eventPackages[i];
-                }
-            }
-            return null;
-        }
-
         function checkBookingAvailability() {
             var $status = $("#bookingAvailabilityStatus");
             if (!$status.length) {
@@ -3828,7 +3936,11 @@
                 });
         }
 
-        $(document).on("change", "#bookDate, #bookTime, #bookGuests, #bookPackage", checkBookingAvailability);
+        $(document).on("change", "#bookPackage", function () {
+            syncBookingOptionsForPackage();
+            checkBookingAvailability();
+        });
+        $(document).on("change", "#bookDate, #bookTime, #bookGuests", checkBookingAvailability);
 
         // Event & Table Reservation form (MySQL backed via /api/v1/reservations/ and /api/v1/events/)
         $(".booking_form").on("submit", function (e) {
@@ -3964,7 +4076,7 @@
             var pkg = $(this).attr("data-select-package");
             var $select = $("#bookPackage");
             if ($select.length) {
-                $select.val(pkg);
+                $select.val(pkg).trigger("change");
                 if (typeof $.fn.niceSelect === "function") {
                     $select.niceSelect("update");
                 }
@@ -4678,28 +4790,37 @@
                 .catch(function () {});
         });
 
-        // Lightweight visibility-aware polling (pauses when tab is hidden)
+        // Lightweight visibility-aware admin polling (pauses when tab is hidden, non-overlapping)
+        var isPollingAdmin = false;
         window.setInterval(function () {
-            if (document.hidden) { return; }
-            if (currentUser && !$("#adminDashboard").length) {
-                fetchCustomerNotifications();
-            }
+            if (document.hidden || isPollingAdmin) { return; }
+            var tasks = [];
             if ($("#adminNotifBellBtn").length) {
-                loadAdminNotifications();
+                tasks.push(loadAdminNotifications());
             }
             if ($("#adminOrdersTbody").length) {
-                loadAdminOrdersPortal();
+                tasks.push(loadAdminOrdersPortal());
+            }
+            if (tasks.length) {
+                isPollingAdmin = true;
+                Promise.all(tasks).finally(function () { isPollingAdmin = false; });
             }
         }, 25000);
 
         $(document).on("click", "[data-confirm-payment-id]", function () {
-            var id = $(this).attr("data-confirm-payment-id");
+            var $btn = $(this);
+            if ($btn.prop("disabled")) { return; }
+            var id = $btn.attr("data-confirm-payment-id");
+            $btn.prop("disabled", true);
             apiRequest("PATCH", "/api/v1/admin/payments/" + id + "/", { payment_status: "PAID" })
                 .then(function (p) {
                     loadAdminPaymentsPortal();
                     showToast("Payment for " + p.order_number + " confirmed Paid.");
                 })
-                .catch(function (err) { showToast(err.message); });
+                .catch(function (err) {
+                    $btn.prop("disabled", false);
+                    showToast(err.message);
+                });
         });
 
         $(document).on("click", "[data-admin-res-id]", function () {

@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png" />
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
-  <link href="{% static 'cafe/css/style.css' %}?v=36" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=37" rel="stylesheet" />
   <link href="{% static 'cafe/css/responsive.css' %}" rel="stylesheet" />
 </head>
 <body class="staff_portal_body admin_shell_body">
@@ -45,6 +45,7 @@
         <span class="dot" aria-hidden="true"></span>
         <span id="staffConnText">Live</span>
       </span>
+      <a href="{% url 'cafe:staff_kitchen' %}" class="admin_back_link staff_desktop_only">Kitchen Display</a>
       <button type="button" class="admin_logout_btn staff_desktop_only" id="staffTopLogoutBtn">Sign Out</button>
       <a href="{% url 'cafe:home' %}" class="admin_back_link staff_desktop_only">Back to Cafe</a>
     </div>
@@ -58,6 +59,12 @@
           <button type="button" class="admin_nav_link staff_side_nav_btn is-active" data-staff-tab="tables">
             <i class="fa fa-th-large" aria-hidden="true"></i>
             <span>Tables &amp; Floor</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="admin_nav_link staff_side_nav_btn" data-staff-tab="pos">
+            <i class="fa fa-plus-square" aria-hidden="true"></i>
+            <span>Staff POS</span>
           </button>
         </li>
         <li>
@@ -163,6 +170,59 @@
         <h2 class="h6 mb-2">Recent Floor Activity</h2>
         <div id="staffActivityList" class="staff_queue_list">
           <span class="text-muted" style="font-size:13px;">No recent activity yet.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 1B: Staff POS (Walk-In & Counter Pickup Ordering) -->
+    <section class="staff_tab_panel" data-staff-panel="pos" hidden>
+      <div class="staff_section_card">
+        <div class="d-flex justify-content-between align-items-center flex-wrap mb-3" style="gap:10px;">
+          <div>
+            <h2 class="h5 mb-0">Staff POS — Walk-In &amp; Counter Ordering</h2>
+            <p class="text-muted mb-0" style="font-size:12.5px;">Reuses live menu markups &amp; table sessions. Cash payments require Admin confirmation.</p>
+          </div>
+          <div class="d-flex" style="gap:8px;">
+            <button type="button" class="bb_btn_primary btn-sm pos_type_btn is-active" data-pos-type="DINE_IN">Dine-In Table</button>
+            <button type="button" class="bb_btn_secondary btn-sm pos_type_btn" data-pos-type="COUNTER_PICKUP">Counter Pickup</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="col-lg-7 mb-3">
+            <input type="search" id="posMenuSearch" class="form-control mb-2" placeholder="Search menu items..." aria-label="Search POS menu items">
+            <div id="posMenuGrid" class="pos_menu_grid">
+              <div class="text-muted py-3">Loading menu items...</div>
+            </div>
+          </div>
+          <div class="col-lg-5">
+            <div class="pos_ticket_box">
+              <div class="form-group" id="posTableWrap">
+                <label for="posTableSelect">Active Seated Table</label>
+                <select id="posTableSelect" class="form-control"></select>
+              </div>
+              <div class="form-group">
+                <label for="posGuestName">Guest Name (optional)</label>
+                <input type="text" id="posGuestName" class="form-control" placeholder="Walk-in Guest">
+              </div>
+              <div class="form-group">
+                <label for="posNotes">Preparation Notes (optional)</label>
+                <input type="text" id="posNotes" class="form-control" placeholder="e.g. Less sugar, extra hot">
+              </div>
+              <div class="form-group">
+                <label for="posCouponCode">Coupon Code (optional)</label>
+                <input type="text" id="posCouponCode" class="form-control" placeholder="e.g. BLOOM15" style="text-transform:uppercase;">
+              </div>
+              <div id="posCartList" class="pos_cart_list mb-3">
+                <span class="text-muted" style="font-size:13px;">No items added yet.</span>
+              </div>
+              <div class="d-flex justify-content-between align-items-center mb-3">
+                <strong>Total Payable (Cash Pending):</strong>
+                <strong id="posTotalAmount" style="font-size:1.15rem;color:#d49a3a;">&#8377;0.00</strong>
+              </div>
+              <button type="button" class="bb_btn_primary w-100" id="posSubmitOrderBtn" disabled>Place POS Order</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -290,6 +350,6 @@
     </div>
   </div>
 
-  <script src="{% static 'cafe/js/staff.js' %}?v=7"></script>
+  <script src="{% static 'cafe/js/staff.js' %}?v=8"></script>
 </body>
 </html>

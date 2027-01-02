@@ -71,6 +71,8 @@ All endpoints use same-origin Django `SessionAuthentication` + CSRF (`X-CSRFToke
 | `GET/PATCH` | `/api/v1/admin/feedback/` & `<pk>/` | `IsCafeAdmin` | Moderate (`is_published`) feedback |
 | `GET/POST` | `/api/v1/notifications/`, `<pk>/read/`, `read-all/` | `IsCustomer` | Read/mark customer notifications |
 | `GET/POST` | `/api/v1/admin/notifications/`, `<pk>/read/`, `read-all/` | `IsCafeAdmin` | Read/mark admin live business alerts |
+| `POST` | `/api/v1/staff/pos/orders/` | `IsCafeStaff` (`pos`) | Create Staff POS guest walk-in, dine-in, or counter-pickup orders with idempotency & coupons |
+| `GET` | `/staff/kitchen/` | `IsCafeStaff` | Dedicated responsive full-screen Kitchen Display queue (`PREPARING` / `READY`) |
 | `GET` | `/api/v1/admin/dashboard/` | `IsCafeAdmin` | Real-time MySQL KPIs & 7-day IST trend |
 | `GET` | `/api/v1/admin/customers/` | `IsCafeAdmin` | Paginated customer directory |
 | `GET` | `/api/v1/admin/reports/` & `export/` | `IsCafeAdmin` | 9 business reports, CSV export (`_csv_safe`, no PII) |

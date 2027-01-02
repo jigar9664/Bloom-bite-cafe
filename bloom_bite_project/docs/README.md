@@ -14,7 +14,7 @@
 | [02_ARCHITECTURE_AND_DIAGRAMS.md](02_ARCHITECTURE_AND_DIAGRAMS.md) | 6. System Architecture & Secure API Communication · 7. ER Diagram · 8. UML Class Diagram · 9. Use Case Diagrams · 10. Activity & Sequence Diagrams |
 | [03_DATA_DICTIONARY.md](03_DATA_DICTIONARY.md) | 11. Complete Data Dictionary (28 `cafe_*` business/join tables across 26 `cafe` models vs 10 Django framework tables = 38 MySQL tables) |
 | [04_API_AND_SECURITY.md](04_API_AND_SECURITY.md) | 12. `/api/v1/` REST API Documentation · 13. Security Measures & Business Validation Rules |
-| [05_TESTING_AND_QA.md](05_TESTING_AND_QA.md) | 14. Test Cases (71 Automated Tests, 5-Viewport 3-Portal Playwright QA Checks, Web Vitals, Live Razorpay & Backup/Restore) |
+| [05_TESTING_AND_QA.md](05_TESTING_AND_QA.md) | 14. Test Cases (72 Automated Tests, 5-Viewport 3-Portal Playwright QA Checks, Web Vitals, Live Razorpay & Backup/Restore) |
 | [06_USER_MANUALS_AND_SETUP.md](06_USER_MANUALS_AND_SETUP.md) | 15. Customer & Admin User Manuals · 16. Localhost Installation, Backup & Recovery · 17. Actual Limitations, Future Enhancements & Conclusion |
 
 ## Editable Mermaid Diagram Sources (`docs/diagrams/`)

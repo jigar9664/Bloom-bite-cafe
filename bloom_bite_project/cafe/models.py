@@ -256,8 +256,19 @@ class Order(models.Model):
     customer = models.ForeignKey(
         Customer,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="orders",
     )
+    guest_name = models.CharField(max_length=120, blank=True, default="")
+    placed_by_staff = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pos_orders",
+    )
+    idempotency_key = models.CharField(max_length=64, null=True, blank=True, unique=True)
     table = models.ForeignKey(
         CafeTable,
         on_delete=models.PROTECT,
@@ -347,6 +358,12 @@ class Order(models.Model):
     def __str__(self):
         return f"{self.order_number} ({self.get_order_status_display()})"
 
+    @property
+    def display_customer_name(self) -> str:
+        if self.customer_id:
+            return self.customer.full_name
+        return self.guest_name or "Walk-in Guest"
+
 
 class OrderItem(models.Model):
     """Immutable price/name snapshot of an ordered menu item."""
@@ -433,7 +450,7 @@ class Payment(models.Model):
         REFUNDED = "REFUNDED", "Refunded"
 
     order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
-    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="payments")
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, null=True, blank=True, related_name="payments")
     paid_order_id = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
     transaction_ref = models.CharField(max_length=64, unique=True, null=True, blank=True)
     payment_method = models.CharField(max_length=20, choices=Method.choices)

@@ -527,6 +527,8 @@ class OrderReceiptView(APIView):
         qs = Order.objects.select_related("table", "customer").prefetch_related("items", "payments")
         if is_admin:
             order = get_object_or_404(qs, pk=pk)
+        elif hasattr(request.user, "staff_profile") and request.user.staff_profile.is_active:
+            order = get_object_or_404(qs, pk=pk, customer__isnull=True)
         elif hasattr(request.user, "customer_profile"):
             order = get_object_or_404(qs, pk=pk, customer=request.user.customer_profile)
         else:
@@ -602,7 +604,7 @@ th{{color:#f3c669;text-align:left}}
 <div class="meta">
 <strong>Order Ref:</strong> {escape(order.order_number)} &middot; <strong>Status:</strong> {escape(order.get_order_status_display())}<br>
 <strong>Date:</strong> {escape(local_dt)} &middot; <strong>Service:</strong> {escape(table_text)}<br>
-<strong>Customer:</strong> {escape(order.customer.full_name)} ({escape(order.customer.customer_code)})<br>
+<strong>Customer:</strong> {escape(order.display_customer_name)} ({escape(order.customer.customer_code if order.customer_id else "WALKIN")})<br>
 <strong>Payment:</strong> {escape(payment_label)}
 </div>
 {test_banner}
@@ -680,15 +682,16 @@ def transition_order_status(order_id: int, new_status: str, actor=None, allow_ca
                     order=order, status=CouponRedemption.Status.APPLIED
                 ).update(status=CouponRedemption.Status.RELEASED)
 
-            Notification.objects.create(
-                recipient=order.customer.user,
-                notification_type=Notification.Type.ORDER_STATUS,
-                title=f"Order {order.order_number} {order.get_order_status_display()}",
-                message=f"Status: {order.get_order_status_display()}.",
-                related_object_id=order.order_number,
-            )
-            if new_status in {Order.Status.READY, Order.Status.CANCELLED}:
-                queue_order_status_email(order, new_status)
+            if order.customer_id and order.customer.user_id:
+                Notification.objects.create(
+                    recipient=order.customer.user,
+                    notification_type=Notification.Type.ORDER_STATUS,
+                    title=f"Order {order.order_number} {order.get_order_status_display()}",
+                    message=f"Status: {order.get_order_status_display()}.",
+                    related_object_id=order.order_number,
+                )
+                if new_status in {Order.Status.READY, Order.Status.CANCELLED}:
+                    queue_order_status_email(order, new_status)
 
             if order.table_id and new_status in {Order.Status.READY, Order.Status.COMPLETED}:
                 log_floor_activity(
@@ -824,7 +827,7 @@ class AdminPaymentDetailView(APIView):
                         payment.paid_at = timezone.now()
                 payment.save()
 
-                if changed and new_status == Payment.Status.PAID:
+                if changed and new_status == Payment.Status.PAID and payment.customer_id and payment.customer.user_id:
                     Notification.objects.create(
                         recipient=payment.customer.user,
                         notification_type=Notification.Type.PAYMENT,

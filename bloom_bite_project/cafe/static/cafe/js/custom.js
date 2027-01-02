@@ -458,13 +458,13 @@
         var duration = pkg ? Number(pkg.default_duration_minutes || 60) : 60;
         var maxGuests = pkg ? Number(pkg.max_guests || 4) : 4;
 
-        // Opening hours: 08:00 (480m) to 22:30 (1350m) IST
+        // Opening hours: 08:00 (480m) to 22:30 (1350m) IST at 30-minute intervals
         var openMins = 8 * 60;
         var closeMins = 22 * 60 + 30;
         var lastStart = closeMins - duration;
         var prevTime = $timeSel.val();
         var timeOpts = '<option value="" disabled' + (prevTime ? '' : ' selected') + '>Select time</option>';
-        for (var t = openMins; t <= lastStart; t += 60) {
+        for (var t = openMins; t <= lastStart; t += 30) {
             var val24 = formatTime24h(t);
             timeOpts += '<option value="' + val24 + '"' + (prevTime === val24 ? ' selected' : '') + '>' + formatTime12h(t) + '</option>';
         }
@@ -472,13 +472,7 @@
 
         var prevGuest = Number($guestSel.val() || 0);
         var guestCounts = [];
-        for (var g = 1; g <= Math.min(4, maxGuests); g++) { guestCounts.push(g); }
-        if (maxGuests > 4) {
-            [8, 12, 16, 20, 24, 30, 36, 40].forEach(function (n) {
-                if (n <= maxGuests && guestCounts.indexOf(n) === -1) { guestCounts.push(n); }
-            });
-            if (guestCounts.indexOf(maxGuests) === -1) { guestCounts.push(maxGuests); }
-        }
+        for (var g = 1; g <= maxGuests; g++) { guestCounts.push(g); }
         var guestOpts = '<option value="" disabled' + (prevGuest && prevGuest <= maxGuests ? '' : ' selected') + '>Select</option>';
         guestCounts.forEach(function (cnt) {
             var label = cnt === 1 ? "1 Guest (Solo)" : (cnt + " Guests" + (pkg && pkg.is_full_lounge && cnt > 4 ? " (Full Lounge)" : ""));

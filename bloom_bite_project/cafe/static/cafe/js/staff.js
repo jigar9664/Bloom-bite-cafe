@@ -119,7 +119,7 @@
             });
     });
 
-    if (!$("#staffFloorGrid").length) {
+    if (!$("#staffFloorGrid").length && !$("#kdsRoot").length) {
         return;
     }
 
@@ -449,8 +449,9 @@
             ? '<span class="text-success" style="font-size:12px;font-weight:600;">Paid</span>'
             : '<span class="text-warning" style="font-size:12px;font-weight:600;">' + esc(o.payment_method) + ' Pending</span>';
         var delayBadge = isDelayed ? ' <span class="text-danger" style="font-size:12px;font-weight:700;">Long waiting</span>' : '';
+        var notesHtml = o.notes ? '<div class="kds_notes_line"><i class="fa fa-sticky-note-o" aria-hidden="true"></i> ' + esc(o.notes) + '</div>' : '';
         var nextBtn = "";
-        if (hasCap("orders")) {
+        if (hasCap("orders") || $("#kdsRoot").length) {
             nextBtn = o.order_status === "PREPARING"
                 ? '<button type="button" class="bb_btn_primary btn-sm" data-staff-order="' + o.id + '" data-next="READY">Mark Ready</button>'
                 : '<button type="button" class="bb_btn_secondary btn-sm" data-staff-order="' + o.id + '" data-next="COMPLETED">Mark Served</button>';
@@ -459,7 +460,8 @@
             '<div class="staff_queue_row' + (isDelayed ? ' is-delayed' : '') + '">' +
             '  <div>' +
             '    <strong>' + esc(o.order_number) + ' &middot; ' + esc(o.table_label) + '</strong> ' + typeBadge + delayBadge +
-            '    <div class="text-muted" style="font-size:12.5px;">' + esc(summary) + ' &middot; ' + mins + 'm ago &middot; ' + payBadge + '</div>' +
+            '    <div class="text-muted" style="font-size:12.5px;">' + esc(summary) + ' &middot; ' + esc(o.customer_name || "Guest") + ' &middot; ' + mins + 'm ago &middot; ' + payBadge + '</div>' +
+            notesHtml +
             '  </div>' +
             nextBtn +
             '</div>';
@@ -475,6 +477,16 @@
             $("#navOrdersCount").text(orders.length).prop("hidden", orders.length === 0);
             var prep = orders.filter(function (o) { return o.order_status === "PREPARING"; });
             var ready = orders.filter(function (o) { return o.order_status === "READY"; });
+
+            if ($("#kdsRoot").length) {
+                setConnectionState("live");
+                $("#kdsPrepCount").text(prep.length);
+                $("#kdsReadyCount").text(ready.length);
+                $("#kdsPreparingGrid").html(prep.length ? prep.map(renderOrderCard).join("") : '<div class="text-muted py-4 text-center">No orders preparing right now.</div>');
+                $("#kdsReadyGrid").html(ready.length ? ready.map(renderOrderCard).join("") : '<div class="text-muted py-4 text-center">No orders waiting to be served.</div>');
+                return;
+            }
+
             if (!orders.length) {
                 $("#staffOrdersList").html('<span class="text-muted" style="font-size:13px;">No active kitchen orders.</span>');
                 return;
@@ -816,25 +828,206 @@
         window.print();
     });
 
-    $("#staffLogoutBtn").on("click", function () {
+    $("#staffLogoutBtn, #kdsLogoutBtn").on("click", function () {
         api("POST", "/api/v1/auth/logout/").then(function () {
             window.location.href = "/staff/login/";
         });
     });
 
-    // Initial load + performance-conscious 10s poll + 1s lightweight elapsed timer tick
-    loadFloor();
-    loadOrders();
-    loadNotifications();
-    loadProfile();
+    // Phase 21A: Staff POS Menu & Cart Logic
+    var posMenuItems = [];
+    var posCart = {};
+    var posServiceType = "DINE_IN";
+    var posIdempotencyKey = "";
 
-    window.setInterval(function () {
-        if (!document.hidden) {
-            loadFloor();
-            loadOrders();
-            loadNotifications();
+    function newPosKey() {
+        return "pos_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
+    }
+
+    function syncPosTablesDropdown() {
+        var $sel = $("#posTableSelect");
+        if (!$sel.length || !currentFloorData) { return; }
+        var prev = $sel.val();
+        var activeTables = (currentFloorData.tables || []).filter(function (t) {
+            return t.floor_status === "OCCUPIED" || t.floor_status === "DEPARTURE_REQUESTED";
+        });
+        if (!activeTables.length) {
+            $sel.html('<option value="">No active seated tables (seat a table first)</option>');
+            return;
         }
-    }, 10000);
+        $sel.html(activeTables.map(function (t) {
+            var sess = t.active_session;
+            var due = (sess && sess.bill_summary && Number(sess.bill_summary.unpaid_amount) > 0)
+                ? (" · Due ₹" + sess.bill_summary.unpaid_amount)
+                : "";
+            return '<option value="' + t.id + '"' + (String(prev) === String(t.id) ? ' selected' : '') + '>' +
+                esc(t.table_label) + ' (' + (sess ? sess.guest_count : t.capacity) + 'p' + esc(due) + ')</option>';
+        }).join(""));
+    }
+
+    function renderPosMenu() {
+        var $grid = $("#posMenuGrid");
+        if (!$grid.length) { return; }
+        var q = $.trim($("#posMenuSearch").val() || "").toLowerCase();
+        var filtered = posMenuItems.filter(function (it) {
+            return it.is_available && (!q || it.name.toLowerCase().indexOf(q) !== -1 || (it.category_name || "").toLowerCase().indexOf(q) !== -1);
+        });
+        $grid.html(filtered.length ? filtered.map(function (it) {
+            var qty = posCart[it.id] || 0;
+            return '' +
+                '<div class="pos_menu_card">' +
+                '  <div>' +
+                '    <strong>' + esc(it.name) + '</strong>' +
+                '    <div class="text-muted" style="font-size:12px;">' + esc(it.category_name || "") + ' &middot; ₹' + esc(it.selling_price || it.price) + '</div>' +
+                '  </div>' +
+                '  <div class="d-flex align-items-center" style="gap:6px;">' +
+                (qty > 0 ? '<button type="button" class="admin_action_btn" data-pos-dec="' + it.id + '">-</button><strong style="min-width:18px;text-align:center;">' + qty + '</strong>' : '') +
+                '    <button type="button" class="bb_btn_primary btn-sm" data-pos-inc="' + it.id + '">+</button>' +
+                '  </div>' +
+                '</div>';
+        }).join("") : '<div class="text-muted py-3">No matching available menu items.</div>');
+    }
+
+    function renderPosCart() {
+        var $list = $("#posCartList");
+        if (!$list.length) { return; }
+        var keys = Object.keys(posCart).filter(function (k) { return posCart[k] > 0; });
+        if (!keys.length) {
+            $list.html('<span class="text-muted" style="font-size:13px;">No items added yet.</span>');
+            $("#posTotalAmount").text("₹0.00");
+            $("#posSubmitOrderBtn").prop("disabled", true);
+            return;
+        }
+        var total = 0;
+        var html = keys.map(function (k) {
+            var it = posMenuItems.find(function (m) { return String(m.id) === String(k); });
+            if (!it) { return ""; }
+            var qty = posCart[k];
+            var unit = Number(it.selling_price || it.price || 0);
+            var line = unit * qty;
+            total += line;
+            return '<div class="d-flex justify-content-between align-items-center py-1" style="font-size:13px;border-bottom:1px solid rgba(255,255,255,0.08);">' +
+                '<span>' + qty + '× ' + esc(it.name) + '</span>' +
+                '<strong>₹' + line.toFixed(2) + '</strong>' +
+                '</div>';
+        }).join("");
+        $list.html(html);
+        $("#posTotalAmount").text("₹" + total.toFixed(2));
+        $("#posSubmitOrderBtn").prop("disabled", false);
+    }
+
+    function loadPosMenu() {
+        if (!$("#posMenuGrid").length) { return; }
+        api("GET", "/api/v1/menu/items/").then(function (data) {
+            posMenuItems = (data && data.results) ? data.results : (Array.isArray(data) ? data : []);
+            renderPosMenu();
+            renderPosCart();
+        }).catch(function () {});
+    }
+
+    $(document).on("click", "[data-pos-type]", function () {
+        posServiceType = $(this).attr("data-pos-type") || "DINE_IN";
+        $("[data-pos-type]").removeClass("is-active bb_btn_primary").addClass("bb_btn_secondary");
+        $(this).addClass("is-active bb_btn_primary").removeClass("bb_btn_secondary");
+        $("#posTableWrap").toggle(posServiceType === "DINE_IN");
+    });
+
+    $("#posMenuSearch").on("input", renderPosMenu);
+
+    $(document).on("click", "[data-pos-inc]", function () {
+        var id = $(this).attr("data-pos-inc");
+        if (!posIdempotencyKey) { posIdempotencyKey = newPosKey(); }
+        posCart[id] = (posCart[id] || 0) + 1;
+        renderPosMenu();
+        renderPosCart();
+    });
+
+    $(document).on("click", "[data-pos-dec]", function () {
+        var id = $(this).attr("data-pos-dec");
+        if (posCart[id] > 1) { posCart[id] -= 1; } else { delete posCart[id]; }
+        renderPosMenu();
+        renderPosCart();
+    });
+
+    $("#posSubmitOrderBtn").on("click", function () {
+        var $btn = $(this);
+        if ($btn.prop("disabled")) { return; }
+        var items = Object.keys(posCart).filter(function (k) { return posCart[k] > 0; }).map(function (k) {
+            return { menu_item_id: Number(k), quantity: posCart[k] };
+        });
+        if (!items.length) { return; }
+        var payload = {
+            service_type: posServiceType,
+            table_id: posServiceType === "DINE_IN" ? Number($("#posTableSelect").val() || 0) : null,
+            guest_name: $.trim($("#posGuestName").val() || ""),
+            notes: $.trim($("#posNotes").val() || ""),
+            coupon_code: $.trim($("#posCouponCode").val() || "").toUpperCase(),
+            idempotency_key: posIdempotencyKey || newPosKey(),
+            items: items
+        };
+        if (posServiceType === "DINE_IN" && !payload.table_id) {
+            showStaffToast("Select an active seated table first.");
+            return;
+        }
+        $btn.prop("disabled", true).text("Placing Order...");
+        api("POST", "/api/v1/staff/pos/orders/", payload)
+            .then(function (ord) {
+                posCart = {};
+                posIdempotencyKey = "";
+                $("#posGuestName").val("");
+                $("#posNotes").val("");
+                $("#posCouponCode").val("");
+                renderPosMenu();
+                renderPosCart();
+                lastFloorSig = "";
+                lastOrdersSig = "";
+                loadFloor();
+                loadOrders();
+                showStaffToast("POS Order " + ord.order_number + " sent to Kitchen!");
+            })
+            .catch(function (err) {
+                showStaffToast(err.message || "Unable to place POS order.");
+            })
+            .finally(function () {
+                $btn.text("Place POS Order");
+                renderPosCart();
+            });
+    });
+
+    // Sync POS tables whenever floor data renders
+    var origRenderFloorData = renderFloorData;
+    renderFloorData = function (data) {
+        origRenderFloorData(data);
+        syncPosTablesDropdown();
+    };
+
+    $("#kdsRefreshBtn").on("click", function () {
+        lastOrdersSig = "";
+        loadOrders();
+        showStaffToast("Kitchen queue refreshed.");
+    });
+
+    // Initial load + polling
+    if ($("#kdsRoot").length) {
+        loadOrders();
+        window.setInterval(function () {
+            if (!document.hidden) { loadOrders(); }
+        }, 6000);
+    } else {
+        loadFloor();
+        loadOrders();
+        loadNotifications();
+        loadProfile();
+        loadPosMenu();
+
+        window.setInterval(function () {
+            if (!document.hidden) {
+                loadFloor();
+                loadOrders();
+                loadNotifications();
+            }
+        }, 10000);
+    }
 
     window.setInterval(function () {
         if (document.hidden) { return; }

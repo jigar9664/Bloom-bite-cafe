@@ -183,7 +183,7 @@ class AdminDashboardStatsView(APIView):
             {
                 "id": o.id,
                 "order_number": o.order_number,
-                "customer_name": o.customer.full_name,
+                "customer_name": o.display_customer_name,
                 "total_amount": f"{o.total_amount:.2f}",
                 "discount_amount": f"{o.discount_amount:.2f}",
                 "order_status": o.order_status,
@@ -431,8 +431,8 @@ def _get_report_rows(report_type, start_d, end_d, start_dt, end_dt, search="", s
             rows.append(
                 {
                     "order_number": o.order_number,
-                    "customer_code": o.customer.customer_code,
-                    "customer_name": o.customer.full_name,
+                    "customer_code": o.customer.customer_code if o.customer_id else "WALKIN",
+                    "customer_name": o.display_customer_name,
                     "service_type": o.service_type,
                     "order_status": o.order_status,
                     "payment_method": pay_method,

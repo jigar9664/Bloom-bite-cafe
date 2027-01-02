@@ -5554,3 +5554,193 @@ class Phase20ConsistencyAndSecurityTests(TransactionTestCase):
 
         self.assertEqual(statuses, [201] * 16)
         self.assertEqual(Order.objects.count(), 16)
+
+
+class Phase21StaffPosAndKitchenTests(TransactionTestCase):
+    """Phase 21A/21B: Staff POS guest/dine-in orders, idempotency, admin-only cash confirm, and Kitchen Display."""
+
+    def setUp(self):
+        call_command("seed_cafe_data")
+
+    def test_staff_pos_guest_dinein_idempotency_and_kitchen_sync(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import close_old_connections
+        from cafe.floor_state import activate_walkin_session
+        from cafe.models import Admin, MenuItem, Payment, StaffMember
+
+        User = get_user_model()
+        admin_user = User.objects.create_user(username="adm21@bloomandbitecafe.in", email="adm21@bloomandbitecafe.in", password="AdminStrong!2027", is_staff=True)
+        Admin.objects.create(user=admin_user, employee_code="ADM-21", is_active=True)
+
+        waiter_user = User.objects.create_user(username="w21@bloomandbitecafe.in", email="w21@bloomandbitecafe.in", password="StaffStrong!2027")
+        StaffMember.objects.create(user=waiter_user, staff_code="STF-21W", full_name="Waiter 21", role=StaffMember.Role.WAITER, is_active=True)
+
+        runner_user = User.objects.create_user(username="r21@bloomandbitecafe.in", email="r21@bloomandbitecafe.in", password="StaffStrong!2027")
+        StaffMember.objects.create(user=runner_user, staff_code="STF-21R", full_name="Runner 21", role=StaffMember.Role.RUNNER, is_active=True)
+
+        item = MenuItem.objects.filter(is_available=True).first()
+        t_avail = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).first()
+        t_occ = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=4).first()
+        activate_walkin_session(t_occ.id, guest_count=2, assigned_by=waiter_user)
+
+        w_cl = Client()
+        w_cl.force_login(waiter_user)
+        w_cl.get(reverse("api_v1:auth_csrf"))
+        w_csrf = w_cl.cookies["csrftoken"].value
+
+        # Runner cannot place POS orders (403)
+        r_cl = Client()
+        r_cl.force_login(runner_user)
+        r_cl.get(reverse("api_v1:auth_csrf"))
+        r_csrf = r_cl.cookies["csrftoken"].value
+        self.assertEqual(
+            r_cl.post(
+                reverse("api_v1:staff_pos_orders"),
+                data={"service_type": "COUNTER_PICKUP", "items": [{"menu_item_id": item.id, "quantity": 1}]},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=r_csrf,
+            ).status_code,
+            403,
+        )
+
+        # Dine-In POS on unseated table is blocked (409)
+        self.assertEqual(
+            w_cl.post(
+                reverse("api_v1:staff_pos_orders"),
+                data={"service_type": "DINE_IN", "table_id": t_avail.id, "items": [{"menu_item_id": item.id, "quantity": 1}]},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=w_csrf,
+            ).status_code,
+            409,
+        )
+
+        # Guest Counter Pickup POS order without customer registration + idempotency guard
+        pos_payload = {
+            "service_type": "COUNTER_PICKUP",
+            "guest_name": "Counter Guest 21",
+            "notes": "Less sugar, extra hot",
+            "idempotency_key": "pos-idem-key-21",
+            "items": [{"menu_item_id": item.id, "quantity": 2}],
+        }
+        res1 = w_cl.post(reverse("api_v1:staff_pos_orders"), data=pos_payload, content_type="application/json", HTTP_X_CSRFTOKEN=w_csrf)
+        self.assertEqual(res1.status_code, 201)
+        res2 = w_cl.post(reverse("api_v1:staff_pos_orders"), data=pos_payload, content_type="application/json", HTTP_X_CSRFTOKEN=w_csrf)
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res1.json()["id"], res2.json()["id"])
+        self.assertEqual(res1.json()["customer_name"], "Counter Guest 21")
+        pos_ord_id = res1.json()["id"]
+
+        # Kitchen Display route & API include notes
+        self.assertEqual(w_cl.get(reverse("cafe:staff_kitchen")).status_code, 200)
+        kds_orders = w_cl.get(reverse("api_v1:staff_orders")).json()
+        self.assertTrue(any(o["id"] == pos_ord_id and o["notes"] == "Less sugar, extra hot" for o in kds_orders))
+
+        # Runner marks READY -> blocked from COMPLETED while cash is PENDING -> Admin confirms -> Runner marks COMPLETED
+        self.assertEqual(
+            r_cl.patch(reverse("api_v1:staff_order_detail", args=[pos_ord_id]), data={"order_status": "READY"}, content_type="application/json", HTTP_X_CSRFTOKEN=r_csrf).status_code,
+            200,
+        )
+        self.assertEqual(
+            r_cl.patch(reverse("api_v1:staff_order_detail", args=[pos_ord_id]), data={"order_status": "COMPLETED"}, content_type="application/json", HTTP_X_CSRFTOKEN=r_csrf).status_code,
+            400,
+        )
+        a_cl = Client()
+        a_cl.force_login(admin_user)
+        a_cl.get(reverse("api_v1:auth_csrf"))
+        a_csrf = a_cl.cookies["csrftoken"].value
+        pay = Payment.objects.get(order_id=pos_ord_id)
+        self.assertEqual(
+            a_cl.patch(reverse("api_v1:admin_payment_detail", args=[pay.id]), data={"payment_status": "PAID"}, content_type="application/json", HTTP_X_CSRFTOKEN=a_csrf).status_code,
+            200,
+        )
+        self.assertEqual(
+            r_cl.patch(reverse("api_v1:staff_order_detail", args=[pos_ord_id]), data={"order_status": "COMPLETED"}, content_type="application/json", HTTP_X_CSRFTOKEN=r_csrf).status_code,
+            200,
+        )
+
+        # Concurrent POS orders on occupied table
+        def place_pos(idx):
+            close_old_connections()
+            cl = Client()
+            cl.force_login(waiter_user)
+            cl.get(reverse("api_v1:auth_csrf"))
+            csrf = cl.cookies["csrftoken"].value
+            r = cl.post(
+                reverse("api_v1:staff_pos_orders"),
+                data={"service_type": "DINE_IN", "table_id": t_occ.id, "idempotency_key": f"conc-pos-{idx}", "items": [{"menu_item_id": item.id, "quantity": 1}]},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            close_old_connections()
+            return r.status_code
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertEqual(list(pool.map(place_pos, range(4))), [201, 201, 201, 201])
+
+        # POS coupon, guest receipt ownership, mixed customer+staff orders at same table, and kitchen privacy
+        from decimal import Decimal
+        from cafe.models import Coupon, Customer
+
+        cp = Coupon.objects.create(
+            code="POS10",
+            description="10% off",
+            discount_type=Coupon.DiscountType.PERCENT,
+            discount_value=Decimal("10.00"),
+            min_order_amount=Decimal("0.00"),
+            scope=Coupon.Scope.ALL,
+            valid_from=timezone.now() - timedelta(hours=1),
+            valid_until=timezone.now() + timedelta(days=2),
+            is_active=True,
+        )
+        cp_res = w_cl.post(
+            reverse("api_v1:staff_pos_orders"),
+            data={
+                "service_type": "COUNTER_PICKUP",
+                "coupon_code": "POS10",
+                "items": [{"menu_item_id": item.id, "quantity": 1}],
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=w_csrf,
+        )
+        self.assertEqual(cp_res.status_code, 201)
+        self.assertEqual(cp_res.json()["coupon_code_snapshot"], "POS10")
+        self.assertGreater(Decimal(cp_res.json()["discount_amount"]), Decimal("0.00"))
+        guest_ord_id = cp_res.json()["id"]
+
+        # Guest receipt: staff can view (200), unrelated customer cannot (404/403)
+        self.assertEqual(w_cl.get(reverse("api_v1:order_receipt", args=[guest_ord_id])).status_code, 200)
+        c21_user = User.objects.create_user(username="c21_mix@bloomandbitecafe.in", email="c21_mix@bloomandbitecafe.in", password="StrongPassword!123")
+        c21 = Customer.objects.create(user=c21_user, customer_code="C-21M", full_name="Mix Cust", phone_no="9876521999", address="Ahmedabad")
+        c21_cl = Client()
+        c21_cl.force_login(c21_user)
+        c21_cl.get(reverse("api_v1:auth_csrf"))
+        c21_csrf = c21_cl.cookies["csrftoken"].value
+        self.assertIn(c21_cl.get(reverse("api_v1:order_receipt", args=[guest_ord_id])).status_code, (403, 404))
+
+        # Mixed customer + staff orders on same table
+        t_mix = CafeTable.objects.filter(floor_status=CafeTable.FloorStatus.AVAILABLE, capacity=2).last()
+        mix_sess, _ = activate_walkin_session(t_mix.id, guest_count=2, customer=c21, assigned_by=waiter_user)
+        c_ord = c21_cl.post(
+            reverse("api_v1:orders"),
+            data={"service_type": "DINE_IN", "table_id": t_mix.id, "dining_session_id": mix_sess.id, "payment_method": "CASH", "direct_item": {"menu_item_id": item.id, "quantity": 1}},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=c21_csrf,
+        )
+        self.assertEqual(c_ord.status_code, 201)
+        s_ord = w_cl.post(
+            reverse("api_v1:staff_pos_orders"),
+            data={"service_type": "DINE_IN", "table_id": t_mix.id, "items": [{"menu_item_id": item.id, "quantity": 1}]},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=w_csrf,
+        )
+        self.assertEqual(s_ord.status_code, 201)
+
+        # Kitchen privacy: no email/phone/address leaked in /api/v1/staff/orders/
+        k_list = w_cl.get(reverse("api_v1:staff_orders")).json()
+        for ko in k_list:
+            self.assertNotIn("email", ko)
+            self.assertNotIn("phone_no", ko)
+            self.assertNotIn("address", ko)
+
+        # FAQ references My Activity
+        self.assertContains(Client().get(reverse("cafe:faq")), "My Activity")

@@ -1,0 +1,70 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kitchen Display | Bloom &amp; Bite Cafe</title>
+  <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png" />
+  <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
+  <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
+  <link href="{% static 'cafe/css/style.css' %}?v=37" rel="stylesheet" />
+  <link href="{% static 'cafe/css/responsive.css' %}" rel="stylesheet" />
+</head>
+<body class="staff_portal_body admin_shell_body kds_body">
+  <header class="admin_topbar staff_topbar_unified">
+    <div class="admin_topbar_left">
+      <a class="navbar-brand" href="{% url 'cafe:staff_kitchen' %}">
+        <svg class="brand_logo_mark" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="20" cy="20" r="18.5" stroke="#d49a3a" stroke-width="1.6" fill="rgba(212,154,58,0.12)"/><path d="M12 18h12.5v5.5a6.25 6.25 0 0 1-12.5 0V18Z" stroke="#fffaf2" stroke-width="1.7" stroke-linejoin="round"/><path d="M24.5 19.5h2a2.5 2.5 0 0 1 0 5h-2" stroke="#fffaf2" stroke-width="1.6" stroke-linecap="round"/><path d="M10.5 31h16" stroke="#d49a3a" stroke-width="1.7" stroke-linecap="round"/><path d="M18.2 14.8c0-2.6 2-4.4 4.3-4.6-.2 2.4-1.8 4.4-4.3 4.6Z" fill="#d49a3a"/><path d="M18.2 14.8c-.4-2.1-1.9-3.5-3.9-3.7.2 2 1.6 3.5 3.9 3.7Z" fill="#fffaf2" opacity="0.9"/></svg>
+        <span>Kitchen Display</span>
+      </a>
+    </div>
+    <div class="admin_topbar_right">
+      <button type="button" class="admin_icon_btn" id="staffSoundToggle" aria-label="Toggle notification sound" title="Enable/Mute sound">
+        <i class="fa fa-volume-off" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="admin_icon_btn" id="kdsRefreshBtn" aria-label="Refresh kitchen queue" title="Refresh">
+        <i class="fa fa-refresh" aria-hidden="true"></i>
+      </button>
+      <span class="admin_demo_pill" id="staffConnPill" title="Live connection status">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="staffConnText">Live</span>
+      </span>
+      <a href="{% url 'cafe:staff_portal' %}" class="admin_back_link">Staff Floor &amp; POS</a>
+      <button type="button" class="admin_logout_btn" id="kdsLogoutBtn">Sign Out</button>
+    </div>
+  </header>
+
+  <main class="kds_main container-fluid py-3" id="kdsRoot">
+    <div class="row">
+      <section class="col-lg-7 mb-4" aria-label="Preparing orders">
+        <div class="kds_column_card">
+          <div class="kds_col_header">
+            <h1 class="h5 mb-0">Preparing <span class="badge badge-warning ml-1" id="kdsPrepCount">0</span></h1>
+            <span class="text-muted" style="font-size:12.5px;">Auto-syncs every 6s</span>
+          </div>
+          <div id="kdsPreparingGrid" class="kds_ticket_grid">
+            <div class="text-muted py-4 text-center">Loading preparing orders...</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="col-lg-5 mb-4" aria-label="Ready orders">
+        <div class="kds_column_card">
+          <div class="kds_col_header">
+            <h2 class="h5 mb-0">Ready to Serve <span class="badge badge-success ml-1" id="kdsReadyCount">0</span></h2>
+            <span class="text-muted" style="font-size:12.5px;">Confirm payment before serving cash orders</span>
+          </div>
+          <div id="kdsReadyGrid" class="kds_ticket_grid">
+            <div class="text-muted py-4 text-center">Loading ready orders...</div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="{% static 'cafe/js/jquery-3.4.1.min.js' %}"></script>
+  <script src="{% static 'cafe/js/bootstrap.js' %}"></script>
+  <script src="{% static 'cafe/js/staff.js' %}?v=8"></script>
+</body>
+</html>

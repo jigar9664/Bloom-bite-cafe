@@ -211,3 +211,7 @@ def staff_portal(request):
         "cafe/staff_portal.html",
         {"qr_base_url": getattr(settings, "CAFE_QR_BASE_URL", "")},
     )
+
+
+def staff_kitchen(request):
+    return _render_cafe_staff(request, "cafe/staff_kitchen.html")

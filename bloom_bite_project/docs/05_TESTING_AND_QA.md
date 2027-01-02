@@ -1,6 +1,6 @@
 # 5. Testing, QA & Performance Verification
 
-## 14. Automated Test Suite (71/71 Passing)
+## 14. Automated Test Suite (72/72 Passing)
 
 Executed via `python manage.py test cafe --noinput` against isolated MySQL
 `test_bloom_bite` (`Ran 71 tests in 26.098s — OK`), covering all Phase 1–20 security,
@@ -41,6 +41,7 @@ additionally verified across all 5 viewports (`375×812`, `768×1024`, `1024×76
 | `Phase17CForgotPasswordOtpTests`             | 1     | Password-reset OTP cooldown, password mismatch, session invalidation, customer/admin isolation                                                              |
 | `Phase17DTransactionalEmailTests`            | 1     | Branded HTML/plain-text transactional emails, `dedupe_key`, retry backoff, SMTP outage transaction safety                                                   |
 | `Phase17EEmailQueueConcurrencyAndAuditTests` | 3     | Concurrent worker single-send (`PROCESSING` lease), stale `PROCESSING` recovery after restart, retry exhaustion (`FAILED`)                                  |
+| `Phase21StaffPosAndKitchenTests`             | 1     | Staff POS (`POST /api/v1/staff/pos/orders/`), coupons, pricing, idempotency, guest receipts, mixed table orders, `/staff/kitchen/`, no auto-release         |
 
 ---
 
@@ -74,6 +75,9 @@ additionally verified across all 5 viewports (`375×812`, `768×1024`, `1024×76
   into isolated `test_bloom_bite` with all `30` tables verified (`5` categories,
   `30` items, `6` tables, `4` packages, `8` orders, `8` payments, `5`
   customers).
+- **Phase 21 Playwright Chromium Audit & E2E (`test_bloom_bite`):**
+  - 5-viewport three-portal audit (`375×812`, `768×1024`, `1024×768`, `1440×900`, `1920×1080`) passed across Customer (5 pages), Staff (`/staff/`), and Admin (11 routes) with `0` errors and `<=1px` overflow, plus `/book/` dynamic 1–40 guest range and 30-minute interval verification.
+  - End-to-end Staff POS + Kitchen Display (`/staff/kitchen/`) + Admin cash confirmation (`PREPARING` → `READY` → `COMPLETED`) passed.
 - **Security & Deploy Checks:**
   `DJANGO_DEBUG=False python manage.py check --deploy` returned `0` issues;
   `node --check custom.js` returned `0`; `pip-audit` confirmed `pip 26.3.1`

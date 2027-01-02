@@ -294,7 +294,12 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
 class PaymentSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source="order.order_number", read_only=True)
-    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    customer_name = serializers.SerializerMethodField()
+
+    def get_customer_name(self, obj):
+        if obj.customer_id:
+            return obj.customer.full_name
+        return obj.order.guest_name or "Walk-in Guest"
 
     class Meta:
         model = Payment
@@ -314,7 +319,10 @@ class PaymentSerializer(serializers.ModelSerializer):
 
 
 class OrderSerializer(serializers.ModelSerializer):
-    customer_name = serializers.CharField(source="customer.full_name", read_only=True)
+    customer_name = serializers.SerializerMethodField()
+
+    def get_customer_name(self, obj):
+        return obj.display_customer_name
     table_label = serializers.CharField(source="table.table_label", read_only=True, default=None)
     items = OrderItemSerializer(many=True, read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)

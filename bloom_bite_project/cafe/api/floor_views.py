@@ -55,8 +55,8 @@ from cafe.models import (
 )
 
 STAFF_ROLE_CAPABILITIES = {
-    StaffMember.Role.HOST: {"seat", "reservations", "waitlist", "clean", "check_in"},
-    StaffMember.Role.WAITER: {"seat", "requests", "orders", "clean", "check_in", "transfer"},
+    StaffMember.Role.HOST: {"seat", "reservations", "waitlist", "clean", "check_in", "pos"},
+    StaffMember.Role.WAITER: {"seat", "requests", "orders", "clean", "check_in", "transfer", "pos"},
     StaffMember.Role.RUNNER: {"requests", "orders", "clean"},
     StaffMember.Role.SUPERVISOR: {
         "seat",
@@ -68,6 +68,7 @@ STAFF_ROLE_CAPABILITIES = {
         "check_in",
         "transfer",
         "exception",
+        "pos",
     },
 }
 
@@ -1174,7 +1175,8 @@ class StaffOrderListView(APIView):
                     "service_type": o.service_type,
                     "table_label": o.table.table_label if o.table else "Counter Pickup",
                     "session_code": o.dining_session.session_code if o.dining_session else None,
-                    "customer_name": o.customer.full_name,
+                    "customer_name": o.display_customer_name,
+                    "notes": o.notes,
                     "total_amount": f"{o.total_amount:.2f}",
                     "payment_method": pay_method,
                     "payment_status": pay_status,
@@ -1205,6 +1207,221 @@ class StaffOrderDetailView(APIView):
 
         order = transition_order_status(pk, next_status, actor=request.user, allow_cancel=False)
         return Response({"id": order.id, "order_number": order.order_number, "order_status": order.order_status}, status=status.HTTP_200_OK)
+
+
+class StaffPosOrderCreateView(APIView):
+    """Staff POS: create guest walk-in or counter-pickup orders reusing pricing, markup, and session rules."""
+
+    permission_classes = [IsCafeStaff]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        _require_staff_capability(request, "pos")
+        from decimal import Decimal
+        import secrets
+        from cafe.api.pricing import evaluate_coupon_for_items, load_active_markup_maps, resolve_item_pricing
+        from cafe.api.serializers import OrderSerializer
+        from cafe.models import Coupon, CouponRedemption, MenuItem, OrderItem
+
+        data = request.data or {}
+        service_type = (data.get("service_type") or Order.ServiceType.COUNTER_PICKUP).strip().upper()
+        if service_type not in (Order.ServiceType.DINE_IN, Order.ServiceType.COUNTER_PICKUP):
+            raise DRFValidationError({"service_type": "Must be DINE_IN or COUNTER_PICKUP."})
+
+        raw_items = data.get("items") or []
+        if not isinstance(raw_items, list) or not raw_items:
+            raise DRFValidationError({"items": "At least one menu item is required."})
+
+        qty_by_id = {}
+        for entry in raw_items:
+            try:
+                mid = int(entry.get("menu_item_id"))
+                qty = int(entry.get("quantity") or 0)
+            except (TypeError, ValueError, AttributeError):
+                raise DRFValidationError({"items": "Invalid item or quantity."})
+            if qty < 1:
+                raise DRFValidationError({"items": "Quantity must be at least 1."})
+            qty_by_id[mid] = qty_by_id.get(mid, 0) + qty
+
+        guest_name = (data.get("guest_name") or "").strip()[:120]
+        notes = (data.get("notes") or "").strip()[:500]
+        coupon_code = (data.get("coupon_code") or "").strip().upper()
+        idempotency_key = (data.get("idempotency_key") or "").strip()[:64] or None
+        table_id = data.get("table_id")
+
+        if service_type == Order.ServiceType.DINE_IN:
+            if not table_id:
+                raise DRFValidationError({"table_id": "Active table is required for Dine-In POS orders."})
+            try:
+                table_id = int(table_id)
+            except (TypeError, ValueError):
+                raise DRFValidationError({"table_id": "Invalid table_id."})
+
+        with transaction.atomic():
+            if idempotency_key:
+                existing = (
+                    Order.objects.select_related("table", "customer")
+                    .prefetch_related("items", "payments")
+                    .filter(idempotency_key=idempotency_key)
+                    .first()
+                )
+                if existing:
+                    return Response(OrderSerializer(existing).data, status=status.HTTP_200_OK)
+
+            table = None
+            dining_session = None
+            linked_customer = None
+            if service_type == Order.ServiceType.DINE_IN:
+                table = CafeTable.objects.select_for_update().filter(pk=table_id, is_active=True).first()
+                if not table:
+                    return Response({"detail": "Table not found or inactive."}, status=status.HTTP_404_NOT_FOUND)
+                reconcile_expired_holds(table=table)
+                dining_session = DiningSession.objects.select_for_update().filter(
+                    table=table,
+                    status__in=[DiningSession.Status.ACTIVE, DiningSession.Status.DEPARTURE_REQUESTED],
+                ).first()
+                if not dining_session:
+                    raise ConflictError(
+                        detail=f"{table.table_label} does not have an active seated session. Seat guests first.",
+                        code="pos_table_not_seated",
+                    )
+                linked_customer = dining_session.customer
+
+            menu_items = {
+                m.id: m
+                for m in MenuItem.objects.select_related("category").filter(id__in=qty_by_id.keys())
+            }
+            if len(menu_items) != len(qty_by_id):
+                raise DRFValidationError({"items": "One or more selected menu items were not found."})
+
+            maps = load_active_markup_maps()
+            priced_items = []
+            subtotal_amount = Decimal("0.00")
+            for mid, qty in qty_by_id.items():
+                m_item = menu_items[mid]
+                if not m_item.is_available or not m_item.category.is_active:
+                    raise DRFValidationError({"items": f"{m_item.name} is currently unavailable."})
+                pricing = resolve_item_pricing(m_item, maps)
+                line_total = (pricing["selling_price"] * qty).quantize(Decimal("0.01"))
+                subtotal_amount += line_total
+                priced_items.append((m_item, qty, pricing, line_total))
+
+            coupon_obj = None
+            discount_amount = Decimal("0.00")
+            if coupon_code:
+                if linked_customer is not None:
+                    coupon_eval = evaluate_coupon_for_items(
+                        coupon_code,
+                        linked_customer,
+                        [{"menu_item": m, "quantity": q, "line_total": lt} for m, q, _, lt in priced_items],
+                        lock_coupon=True,
+                    )
+                    coupon_obj = coupon_eval["coupon"]
+                    discount_amount = coupon_eval["discount_amount"]
+                else:
+                    now_ts = timezone.now()
+                    coupon_obj = Coupon.objects.select_for_update().filter(code=coupon_code).first()
+                    if not coupon_obj or not coupon_obj.is_active:
+                        raise DRFValidationError({"coupon_code": "Coupon code is invalid or inactive."})
+                    if now_ts < coupon_obj.valid_from or now_ts > coupon_obj.valid_until:
+                        raise DRFValidationError({"coupon_code": "This coupon is expired or not yet active."})
+                    if coupon_obj.total_usage_limit is not None:
+                        used_total = (
+                            CouponRedemption.objects.filter(coupon=coupon_obj, status=CouponRedemption.Status.APPLIED).count()
+                            + Order.objects.filter(coupon=coupon_obj, customer__isnull=True).exclude(order_status=Order.Status.CANCELLED).count()
+                        )
+                        if used_total >= coupon_obj.total_usage_limit:
+                            raise DRFValidationError({"coupon_code": "This coupon has reached its total usage limit."})
+                    if subtotal_amount < coupon_obj.min_order_amount:
+                        raise DRFValidationError({"coupon_code": f"Minimum order of ₹{coupon_obj.min_order_amount:.2f} required."})
+                    if coupon_obj.scope == Coupon.Scope.ALL:
+                        eligible_total = subtotal_amount
+                    elif coupon_obj.scope == Coupon.Scope.CATEGORY:
+                        cat_ids = set(coupon_obj.categories.values_list("id", flat=True))
+                        eligible_total = sum((lt for m, _, _, lt in priced_items if m.category_id in cat_ids), Decimal("0.00"))
+                    else:
+                        item_ids = set(coupon_obj.items.values_list("id", flat=True))
+                        eligible_total = sum((lt for m, _, _, lt in priced_items if m.id in item_ids), Decimal("0.00"))
+                    if eligible_total <= Decimal("0.00"):
+                        raise DRFValidationError({"coupon_code": "Coupon does not apply to any items in this order."})
+                    if coupon_obj.discount_type == Coupon.DiscountType.PERCENT:
+                        discount_amount = ((eligible_total * coupon_obj.discount_value) / Decimal("100.00")).quantize(Decimal("0.01"))
+                    else:
+                        discount_amount = min(eligible_total, coupon_obj.discount_value).quantize(Decimal("0.01"))
+                    if coupon_obj.max_discount_amount is not None:
+                        discount_amount = min(discount_amount, coupon_obj.max_discount_amount)
+                    discount_amount = min(discount_amount, subtotal_amount)
+
+            total_amount = max(Decimal("0.00"), subtotal_amount - discount_amount).quantize(Decimal("0.01"))
+
+            order = Order.objects.create(
+                order_number=f"ORD-{secrets.token_hex(3).upper()}",
+                customer=linked_customer,
+                guest_name=guest_name or ("Walk-in Guest" if service_type == Order.ServiceType.DINE_IN else "Counter Guest"),
+                placed_by_staff=request.user,
+                idempotency_key=idempotency_key,
+                table=table,
+                dining_session=dining_session,
+                service_type=service_type,
+                order_status=Order.Status.PREPARING,
+                subtotal_amount=subtotal_amount,
+                discount_amount=discount_amount,
+                coupon=coupon_obj,
+                coupon_code_snapshot=coupon_obj.code if coupon_obj else "",
+                total_amount=total_amount,
+                notes=notes,
+            )
+            if coupon_obj and linked_customer is not None:
+                CouponRedemption.objects.create(
+                    coupon=coupon_obj,
+                    customer=linked_customer,
+                    order=order,
+                    discount_amount=discount_amount,
+                    status=CouponRedemption.Status.APPLIED,
+                )
+            for m_item, qty, pricing, line_total in priced_items:
+                OrderItem.objects.create(
+                    order=order,
+                    menu_item=m_item,
+                    item_name_snapshot=m_item.name,
+                    base_price_snapshot=pricing["base_price"],
+                    markup_percentage_snapshot=pricing["markup_percentage"],
+                    markup_amount_snapshot=pricing["markup_amount"],
+                    unit_price_snapshot=pricing["selling_price"],
+                    quantity=qty,
+                    line_total=line_total,
+                )
+
+            if order.total_amount > Decimal("0.00"):
+                Payment.objects.create(
+                    order=order,
+                    customer=linked_customer,
+                    payment_method=Payment.Method.CASH,
+                    payment_status=Payment.Status.PENDING,
+                    transaction_ref=f"POS-{order.order_number}-{secrets.token_hex(3).upper()}",
+                    amount=order.total_amount,
+                    masked_details="Staff POS — Cash Pending Admin Confirmation",
+                )
+
+            if table:
+                log_floor_activity(
+                    table,
+                    "POS_ORDER",
+                    f"Staff POS placed {order.order_number} (₹{order.total_amount:.2f}).",
+                    dining_session=dining_session,
+                    actor=request.user,
+                )
+
+            _notify_active_staff(
+                Notification.Type.ORDER_STATUS,
+                f"New Order {order.order_number}",
+                f"{table.table_label if table else 'Counter Pickup'} · ₹{order.total_amount:.2f}",
+                order.order_number,
+                f"pos_new_{order.id}",
+            )
+
+        order = Order.objects.select_related("table", "customer").prefetch_related("items", "payments").get(pk=order.pk)
+        return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
 
 class StaffSmartSeatView(APIView):

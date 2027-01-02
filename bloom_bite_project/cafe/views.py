@@ -1,7 +1,9 @@
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.urls import reverse
 
 from cafe.api.permissions import IsCafeAdmin, IsCafeStaff
@@ -130,12 +132,21 @@ def faq(request):
     return render(request, "cafe/faq.html")
 
 
+def _safe_portal_next(request, default_path: str, required_prefix: str) -> str:
+    candidate = (request.GET.get("next") or "").strip()
+    if (
+        candidate
+        and url_has_allowed_host_and_scheme(candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure())
+        and candidate.startswith(required_prefix)
+    ):
+        return candidate
+    return default_path
+
+
 def admin_login(request):
     if _is_active_cafe_admin(request):
         return redirect("cafe:admin_portal")
-    next_url = request.GET.get("next", "/portal/")
-    if not next_url.startswith("/"):
-        next_url = "/portal/"
+    next_url = _safe_portal_next(request, "/portal/", "/portal/")
     return render(request, "cafe/admin_login.html", {"next_url": next_url})
 
 
@@ -190,9 +201,7 @@ def admin_staff(request):
 def staff_login(request):
     if _is_active_cafe_staff(request):
         return redirect("cafe:staff_portal")
-    next_url = request.GET.get("next", "/staff/")
-    if not next_url.startswith("/"):
-        next_url = "/staff/"
+    next_url = _safe_portal_next(request, "/staff/", "/staff/")
     return render(request, "cafe/staff_login.html", {"next_url": next_url})
 
 

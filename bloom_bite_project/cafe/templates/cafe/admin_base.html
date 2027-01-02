@@ -9,7 +9,7 @@
   <meta name="author" content="Prajapati Jigar R., Prajapati Naimish M., Desai Krunal H." />
   <link rel="shortcut icon" href="{% static 'cafe/images/favicon.png' %}" type="image/png">
 
-  <title>{% block title %}Admin Portal (Demo) | Bloom &amp; Bite Cafe{% endblock %}</title>
+  <title>{% block title %}Admin Portal | Bloom &amp; Bite Cafe{% endblock %}</title>
 
   <link rel="stylesheet" type="text/css" href="{% static 'cafe/css/bootstrap.css' %}" />
   <link href="{% static 'cafe/css/font-awesome.min.css' %}" rel="stylesheet" />
@@ -51,7 +51,7 @@
       </div>
       <span class="admin_demo_pill" title="Authenticated Cafe Administrator">
         <span class="dot" aria-hidden="true"></span>
-        {% if BB_DEMO_MODE %}Admin &middot; UI Demo{% else %}Admin{% endif %}
+        Cafe Admin
       </span>
       <button type="button" class="admin_logout_btn" id="adminLogoutBtn">Sign Out</button>
       <a href="{% url 'cafe:home' %}" class="admin_back_link">Back to Cafe</a>
@@ -156,7 +156,7 @@
       window.BB_STATIC_IMAGES_URL = cfg ? (cfg.getAttribute("data-static-images-url") || "/static/cafe/images/") : "/static/cafe/images/";
     })();
   </script>
-  <script src="{% static 'cafe/js/custom.js' %}?v=33"></script>
+  <script src="{% static 'cafe/js/custom.js' %}?v=36"></script>
 </body>
 
 </html>

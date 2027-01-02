@@ -416,7 +416,13 @@
         );
     }
 
+    var isLoadingFloor = false;
+    var isLoadingOrders = false;
+    var isLoadingNotifs = false;
+
     function loadFloor() {
+        if (isLoadingFloor) { return Promise.resolve(); }
+        isLoadingFloor = true;
         return api("GET", "/api/v1/staff/floor/").then(function (data) {
             setConnectionState("live");
             var sig = JSON.stringify(data);
@@ -427,6 +433,8 @@
         }).catch(function () {
             failedPolls++;
             setConnectionState(failedPolls >= 3 ? "disconnected" : "reconnecting");
+        }).finally(function () {
+            isLoadingFloor = false;
         });
     }
 
@@ -458,6 +466,8 @@
     }
 
     function loadOrders() {
+        if (isLoadingOrders) { return Promise.resolve(); }
+        isLoadingOrders = true;
         return api("GET", "/api/v1/staff/orders/").then(function (orders) {
             var sig = JSON.stringify(orders);
             if (sig === lastOrdersSig) { return; }
@@ -475,10 +485,14 @@
             html += '<div class="staff_queue_group mt-3"><h3 class="h6 mb-2">Ready (' + ready.length + ')</h3>' +
                 (ready.length ? ready.map(renderOrderCard).join("") : '<span class="text-muted" style="font-size:12.5px;">None ready.</span>') + '</div>';
             $("#staffOrdersList").html(html);
-        }).catch(function () {});
+        }).catch(function () {}).finally(function () {
+            isLoadingOrders = false;
+        });
     }
 
     function loadNotifications() {
+        if (isLoadingNotifs) { return Promise.resolve(); }
+        isLoadingNotifs = true;
         return api("GET", "/api/v1/staff/notifications/").then(function (data) {
             var unread = Number((data && data.unread_count) || 0);
             $("#staffNotifBadge").text(unread).attr("data-count", unread);
@@ -499,8 +513,10 @@
                             '</div>';
                     }).join("")
                     : '<p class="text-muted text-center py-2 mb-0" style="font-size:12.5px;">No alerts.</p>'
-            );
-        }).catch(function () {});
+            ).prop("hidden", !items.length && false);
+        }).catch(function () {}).finally(function () {
+            isLoadingNotifs = false;
+        });
     }
 
     function loadProfile() {
